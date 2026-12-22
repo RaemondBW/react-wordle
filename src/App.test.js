@@ -35,8 +35,8 @@ afterEach(() => {
 test('a custom game immediately has a shareable address, without a name prompt', () => {
   localStorage.clear();
   render(<App />);
-  fireEvent.change(screen.getByLabelText(/Pick a 5/), { target: { value: 'CRANE' } });
-  click('Make Game!');
+  fireEvent.change(screen.getByLabelText(/Pick a five-letter/), { target: { value: 'CRANE' } });
+  click('Create game');
   expect(urlArgs()).toEqual({ word: 'crane', room: expect.stringMatching(/^[a-z0-9]{10}$/), round: '1' });
   expect(Peer).toHaveBeenCalledWith('raemond-wordle-' + urlArgs().room, expect.anything());
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -67,8 +67,8 @@ test('a legacy word link gets a room and keeps guesses, but a replay starts fres
   expect(urlArgs().room).toBeTruthy();
   expect(board()).toHaveTextContent('CRANE');
   click('Make a new game!');
-  fireEvent.change(screen.getByLabelText(/Pick a 5/), { target: { value: 'crane' } });
-  click('Make Game!');
+  fireEvent.change(screen.getByLabelText(/Pick a five-letter/), { target: { value: 'crane' } });
+  click('Create game');
   expect(board()).toHaveTextContent(/^$/);
 });
 
@@ -133,4 +133,23 @@ test('timeouts retry both kinds of broker handshake, and a late open cannot revi
   connection.stop();
   jest.advanceTimersByTime(60000);
   expect(Peer).toHaveBeenCalledTimes(3);
+});
+
+test('the home screen explains the game and helps correct invalid words', () => {
+  render(<App />);
+  expect(screen.getByRole('heading', { name: 'Wordle Pick' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'How to play' })).toHaveTextContent('Share the link');
+  const field = screen.getByRole('textbox');
+  fireEvent.change(field, { target: { value: 'cat' } });
+  click('Create game');
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter a five-letter word');
+  fireEvent.change(field, { target: { value: 'zzzzz' } });
+  click('Create game');
+  expect(screen.getByRole('alert')).toHaveTextContent('Try another');
+  expect(Peer).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: 'Crane' } });
+  expect(screen.queryByRole('alert')).toBeNull();
+  click('Create game');
+  expect(board()).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'How to play' })).toBeNull();
 });

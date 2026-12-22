@@ -1,4 +1,5 @@
 import './App.css';
+import WordPicker from './WordPicker';
 import React, { useState, useEffect} from 'react';
 import wordleAnswers from './wordleAnswers.json';
 import { scoreGuess } from './scoring';
@@ -157,39 +158,6 @@ const Keyboard = ({ handleKeyPress, letterColors}) => {
         </div>
       ))}
     </div>
-  );
-};
-
-const WordPicker = ({ onStart, onCancel, isValidWord, group }) => {
-  const [requestedWord, setRequestedWord] = useState('');
-  const [invalid, setInvalid] = useState(false);
-  const create = (event) => {
-    event.preventDefault();
-    const word = requestedWord.trim().toLowerCase();
-    if (isWord(word) && isValidWord(word)) onStart(word);
-    else setInvalid(true);
-  };
-  const random = () => onStart(wordleAnswers[Math.floor(Math.random() * wordleAnswers.length)]);
-
-  return (
-    <form onSubmit={create} className="word-picker">
-      <div className="wordPickerText">
-        <label htmlFor="word"><b>Pick a 5 letter word for people to guess</b></label>
-      </div>
-      {group && <p className="round-note">Starting a game moves everyone here to a new board, even if they’re still playing.</p>}
-      <input id="word" className={`wordInput ${invalid ? 'shake' : ''}`} value={requestedWord}
-        autoComplete="off" onChange={(event) => {
-          setRequestedWord(event.target.value);
-          setInvalid(false);
-        }} />
-      <div className="button">
-        <button className="button-text" type="submit"><b>Make Game!</b></button>
-      </div>
-      <div className="button">
-        <button className="button-text" type="button" onClick={random}><b>Pick a random word</b></button>
-      </div>
-      {onCancel && <button type="button" className="cancel-round" onClick={onCancel}>Cancel</button>}
-    </form>
   );
 };
 

@@ -4,6 +4,8 @@
   "private": true,
   "homepage-back": "https://raemond.com/wordle",
   "dependencies": {
+    "@fontsource-variable/nunito": "^5.3.1",
+    "@fontsource/caprasimo": "^5.3.1",
     "@testing-library/jest-dom": "^5.16.5",
     "@testing-library/react": "^13.4.0",
     "@testing-library/user-event": "^13.5.0",
