@@ -56,11 +56,11 @@
 .game {
   --key-height: min(60px, 7.5dvh);
   --bar-height: 60px;
-  --invite-height: clamp(84px, 12dvh, 106px);
+  --header-height: clamp(120px, 16dvh, 144px);
   --board-padding: 10px;
   --tile-limit: 60px;
   --board-space: calc(
-    100dvh - 3 * var(--key-height) - var(--bar-height) - var(--invite-height)
+    100dvh - 3 * var(--key-height) - var(--bar-height) - var(--header-height)
     - 2 * var(--board-padding) - env(safe-area-inset-bottom)
   );
   --tile: min(var(--tile-limit), calc(var(--board-space) / 6), calc((100vw - 100px) / 5));
@@ -574,9 +574,21 @@ html, body {
   }
 }
 
-.game-invite {
-  height: var(--invite-height);
+.game-header {
+  height: var(--header-height);
   flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.game-header .game-title {
+  font-size: min(9vw, 36px);
+}
+
+.game-invite {
   display: flex;
   justify-content: center;
   align-items: center;
@@ -629,23 +641,30 @@ html, body {
 }
 
 @media (max-height: 560px) {
-  .game { --invite-height: 50px; }
+  .game { --header-height: 80px; }
+  .game-header { gap: 4px; }
+  .game-header .game-title { font-size: 24px; }
   .game-invite img { display: none; }
   .game-invite > div {
     display: flex;
     align-items: center;
-    width: min(96%, 380px);
+    width: min(96vw, 380px);
     gap: 10px;
   }
   .invite-hint { flex: 1; margin: 0; }
   .invite-button { width: auto; min-height: 38px; padding: 0 10px; }
 }
 
+@media (min-width: 640px) and (max-height: 560px) {
+  .game { --header-height: 50px; }
+  .game-header { flex-direction: row; gap: 16px; }
+}
+
 /* Center the desktop game using the keyboard height so the board stays
    in place when the shorter round results replace the keyboard. */
 @media (min-width: 701px) and (min-height: 561px) {
   .game {
-    --invite-height: 84px;
+    --header-height: 128px;
     --board-padding: 16px;
     --tile-limit: 68px;
     --key-height: min(54px, 7.5dvh);

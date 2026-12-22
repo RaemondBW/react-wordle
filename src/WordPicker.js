@@ -4,6 +4,10 @@ import { isWord } from './session';
 import friends from './tile-friends.svg';
 import './WordPicker.css';
 
+export const GameTitle = () => (
+  <h1 className="game-title">Wordle <small>with</small> <span>Friends</span></h1>
+);
+
 const PlayGuide = () => (
   <section className="play-guide" aria-labelledby="guide-title">
     <h2 id="guide-title">How to play</h2>
@@ -121,7 +125,7 @@ const WordPicker = ({ onStart, onCancel, isValidWord, group, onRandom }) => {
   return (
     <main className="pick-home">
       <img className="tile-friends" src={friends} width="360" height="170" alt="" />
-      <h1>Wordle <span>Pick</span></h1>
+      <GameTitle />
       {picker}
       <PlayGuide />
     </main>

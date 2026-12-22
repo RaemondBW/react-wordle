@@ -1,6 +1,6 @@
 import './App.css';
 import friends from './tile-friends.svg';
-import WordPicker, { randomAnswer } from './WordPicker';
+import WordPicker, { GameTitle, randomAnswer } from './WordPicker';
 import React, { useState, useEffect} from 'react';
 import wordleAnswers from './wordleAnswers.json';
 import { scoreGuess } from './scoring';
@@ -52,7 +52,7 @@ const emojiGrid = (guesses, word) => guesses
 const shareLink = async (url, resultText) => {
   if (navigator.share) {
     try {
-      await navigator.share({ text: resultText || 'Join me for a game of Wordle Pick!', url });
+      await navigator.share({ text: resultText || 'Join me for a game of Wordle with Friends!', url });
       return '';
     } catch (e) {
       if (e && e.name === 'AbortError') return '';
@@ -82,7 +82,7 @@ const InviteFriends = ({ onInvite, announcement }) => {
   };
 
   return (
-    <header className="game-invite">
+    <div className="game-invite">
       <img src={friends} alt="" width="120" height="57" />
       <div>
         <button type="button" className="invite-button" onClick={invite}>
@@ -94,7 +94,7 @@ const InviteFriends = ({ onInvite, announcement }) => {
         </button>
         <div className="invite-hint" role="status">{announcement || 'One link for every round'}</div>
       </div>
-    </header>
+    </div>
   );
 };
 
@@ -254,7 +254,7 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
     const mine = session.players[playerId];
     if (!mine) return Promise.resolve('');
     const outcome = playerOutcome(mine, word);
-    const text = `Wordle Pick ${outcome.solved ? outcome.score : 'X'}/${numberOfGuesses}\n${emojiGrid(mine.guesses, word)}`;
+    const text = `Wordle with Friends ${outcome.solved ? outcome.score : 'X'}/${numberOfGuesses}\n${emojiGrid(mine.guesses, word)}`;
     return shareLink(sessionUrl(encodeResult(playerId, session)), text);
   };
 
@@ -331,7 +331,10 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
 
   return (
     <div className="game">
-      <InviteFriends onInvite={handleInvite} announcement={announcement} />
+      <header className="game-header">
+        <GameTitle />
+        <InviteFriends onInvite={handleInvite} announcement={announcement} />
+      </header>
       <WordleBoard word={word} previousGuesses={previousGuesses} guessIndex={guessIndex}
         invalidGuess={invalidGuess} revealingRow={revealingRow}
         markers={rowMarkers} onMarkerClick={() => setPanel('players')}/>
@@ -410,7 +413,7 @@ function App() {
   const [game, setGame] = useState(readGame);
   const [dictionary, setDictionary] = useState(() => new Set());
   useEffect(() => {
-    document.title = 'Wordle Pick';
+    document.title = 'Wordle with Friends';
     fetch(new URL('dictionary.json', window.location.href))
       .then(response => response.json())
       .then(data => setDictionary(new Set(data.dictionary[wordLength - 1])))

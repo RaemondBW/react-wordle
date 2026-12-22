@@ -40,20 +40,31 @@
   height: auto;
 }
 
-.pick-home h1, .pick-home h2, .word-picker h2 {
+.game-title, .pick-home h2, .word-picker h2 {
   font-family: Caprasimo, Georgia, serif;
   font-weight: 400;
   line-height: 1.1;
 }
 
-.pick-home h1 {
-  font-size: clamp(36px, min(13vw, 9vh), 86px);
+.game-title {
+  margin: 0;
+  color: #202d29;
   letter-spacing: -0.045em;
-  margin: 4px 0 10px;
 }
 
-.pick-home h1 span {
-  color: var(--green);
+.game-title small {
+  font-size: .6em;
+  letter-spacing: -.025em;
+  vertical-align: .15em;
+}
+
+.game-title span {
+  color: #19724d;
+}
+
+.pick-home .game-title {
+  font-size: min(9.4vw, 7.8vh, 74px);
+  margin: 4px 0 10px;
 }
 
 .word-picker h2 {

@@ -41,6 +41,8 @@ test('a custom game immediately has a shareable address, without a name prompt',
   expect(Peer).toHaveBeenCalledWith('raemond-wordle-' + urlArgs().room, expect.anything());
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.getByText('Players · 1')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Wordle with Friends' })).toBeInTheDocument();
+  expect(document.title).toBe('Wordle with Friends');
 });
 
 test('random games have a room, and cancelling the next game keeps it and the draft', () => {
@@ -137,7 +139,7 @@ test('timeouts retry both kinds of broker handshake, and a late open cannot revi
 
 test('the home screen explains the game and helps correct invalid words', () => {
   render(<App />);
-  expect(screen.getByRole('heading', { name: 'Wordle Pick' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Wordle with Friends' })).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'How to play' })).toHaveTextContent('Share the link');
   const field = screen.getByRole('textbox');
   fireEvent.change(field, { target: { value: 'cat' } });
@@ -247,7 +249,7 @@ test('the native invite includes a friendly message and the clean session link',
     render(<App />);
     click('Invite friends');
     expect(share).toHaveBeenCalledWith({
-      text: 'Join me for a game of Wordle Pick!',
+      text: 'Join me for a game of Wordle with Friends!',
       url: window.location.href,
     });
   } finally {
