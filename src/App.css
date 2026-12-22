@@ -57,15 +57,17 @@
   --key-height: min(60px, 7.5dvh);
   --bar-height: 60px;
   --invite-height: clamp(84px, 12dvh, 106px);
-  --tile: min(
-    60px,
-    calc((100dvh - 3 * var(--key-height) - var(--bar-height) - var(--invite-height) - 20px - env(safe-area-inset-bottom)) / 6),
-    calc((100vw - 100px) / 5)
+  --board-padding: 10px;
+  --tile-limit: 60px;
+  --board-space: calc(
+    100dvh - 3 * var(--key-height) - var(--bar-height) - var(--invite-height)
+    - 2 * var(--board-padding) - env(safe-area-inset-bottom)
   );
+  --tile: min(var(--tile-limit), calc(var(--board-space) / 6), calc((100vw - 100px) / 5));
 }
 
 .gameboard {
-  padding: 10px;
+  padding: var(--board-padding) 10px;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -637,4 +639,22 @@ html, body {
   }
   .invite-hint { flex: 1; margin: 0; }
   .invite-button { width: auto; min-height: 38px; padding: 0 10px; }
+}
+
+/* Center the desktop game using the keyboard height so the board stays
+   in place when the shorter round results replace the keyboard. */
+@media (min-width: 701px) and (min-height: 561px) {
+  .game {
+    --invite-height: 84px;
+    --board-padding: 16px;
+    --tile-limit: 68px;
+    --key-height: min(54px, 7.5dvh);
+    padding-top: max(0px, calc((var(--board-space) - 6 * var(--tile)) / 2));
+  }
+
+  .gameboard { flex: none; }
+  .new-game { margin-top: 0; }
+  .round-finish { height: auto; }
+  .key { width: 38px; }
+  .key.enter, .key.backspace { width: 57px; }
 }
