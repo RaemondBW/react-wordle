@@ -215,6 +215,7 @@
 }
 
 .new-game {
+  gap: 6px;
   margin-top: auto;
   padding-bottom: 10px;
   display: flex;
@@ -232,15 +233,12 @@
 
 .new-game-button {
   border: none;
-  border-radius: 4px;
   cursor: pointer;
-  color: #787c7e;
-  background-color: #d3d6da;
-}
-
-.new-game-button.game-over {
-  color: white;
-  background-color: #538d4e;
+  font: 800 14px Nunito, system-ui, sans-serif;
+  color: #26362c;
+  background-color: #e9eee9;
+  padding-inline: clamp(7px, 2.5vw, 16px);
+  border-radius: 9px;
 }
 
 @keyframes shake {
@@ -261,9 +259,7 @@
   animation: shake 0.5s;
   animation-iteration-count: 1;
 }
-.friends-button {
-  margin-left: 8px;
-}
+
 
 /* Play with friends */
 .session-panel {
@@ -515,4 +511,78 @@ html, body {
   font-size: 14px;
   padding: 10px 16px;
   border-radius: 6px;
+}
+
+.round-finish, .round-history {
+  --ink: #202d29;
+  --green: #19724d;
+  font-family: Nunito, system-ui, sans-serif;
+  color: var(--ink);
+}
+
+.round-finish {
+  flex: none;
+  height: calc(3 * var(--key-height));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: min(1.4dvh, 12px);
+}
+
+.round-finish h2, .round-history h2 {
+  margin: 0;
+  font: 400 clamp(20px, 3.5dvh, 28px)/1.1 Caprasimo, Georgia, serif;
+}
+
+.round-finish .create-game {
+  margin: 0 0 3px;
+  width: min(90%, 320px);
+  min-height: clamp(38px, 7.5dvh, 52px);
+}
+
+.round-finish p {
+  font-size: 14px;
+  line-height: 1.25;
+  max-width: min(92%, 310px);
+  margin: 0;
+  text-wrap: balance;
+}
+
+.round-history h2 {
+  text-align: left;
+  font-size: 24px;
+}
+
+.round-history select, .round-history .session-button {
+  color: var(--ink);
+  border-radius: 10px;
+  margin-top: 16px;
+  padding: 0 10px;
+  width: 100%;
+  height: 44px;
+  font: 800 16px Nunito, system-ui, sans-serif;
+}
+
+.round-history select {
+  background: #fbf8ef;
+  border: 1px solid #b9bcac;
+}
+
+.round-history .session-player {
+  text-align: left;
+}
+
+.round-history .session-button {
+  background: var(--green);
+  color: white;
+}
+
+@media (max-height: 480px) {
+  .game:has(.round-finish) {
+    --bar-height: 100px;
+  }
+  .round-finish {
+    height: calc(3 * var(--key-height) + 40px);
+  }
 }

@@ -27,9 +27,10 @@ export const markerRow = (player, outcome) => {
   return Math.min(player.guesses.length, MAX_GUESSES - 1);
 };
 
-const outcomeText = (player, outcome) => {
+const outcomeText = (player, outcome, archived) => {
   if (outcome.solved) return `Solved in ${outcome.score}`;
   if (outcome.done) return 'Out of guesses';
+  if (archived) return `Unfinished · ${player.guesses.length}/${MAX_GUESSES}`;
   if (player.guesses.length === 0) return 'Not started';
   return `Playing · ${player.guesses.length}/${MAX_GUESSES}`;
 };
@@ -47,7 +48,7 @@ const MiniGrid = ({ guesses, word, showLetters }) => (
     {guesses.map((guess, row) => {
       const colors = scoreGuess(guess, word);
       return (
-        <div className="mini-row" key={row}>
+        <div className="mini-row" key={row} role="group" aria-label={showLetters ? guess.toUpperCase() : `Guess ${row + 1}`}>
           {colors.map((color, i) => (
             <div className={`mini-tile ${color}`} key={i}>{showLetters ? guess[i].toUpperCase() : ''}</div>
           ))}
@@ -57,7 +58,58 @@ const MiniGrid = ({ guesses, word, showLetters }) => (
   </div>
 );
 
-const SessionPanel = ({ session, status, online, playerId, word, iAmDone, onInvite, onShareResult, onRename }) => {
+const PlayerBoards = ({ board, online, playerId, iAmDone, onRename, archived = false }) => {
+  const { word } = board;
+  const players = Object.entries(board.players)
+    .map(([id, player]) => ({ id, player, outcome: playerOutcome(player, word) }))
+    .sort((a, b) => a.outcome.score - b.outcome.score
+      || b.player.guesses.length - a.player.guesses.length
+      || a.player.name.localeCompare(b.player.name));
+
+  return (
+    <div className="session-players">
+      {players.map(({ id, player, outcome }) => (
+        <div className={`session-player ${id === playerId ? 'me' : ''}`} key={id}>
+          <div className="session-player-name">
+            <span className={`player-marker ${archived || online.includes(id) ? '' : 'offline'}`}
+              style={{ backgroundColor: playerColor(id) }}>{playerInitial(player.name)}</span>
+            <span className="player-name-text">{player.name || 'Someone'}</span>
+            {id === playerId && <span className="you">(you)</span>}
+          </div>
+          <div className="session-player-outcome">{outcomeText(player, outcome, archived)}</div>
+          <MiniGrid guesses={player.guesses} word={word} showLetters={archived || iAmDone || id === playerId} />
+          {!archived && id === playerId && <button className="rename" onClick={onRename}>Change name</button>}
+        </div>
+      ))}
+    </div>
+  );
+};
+
+export const HistoryModal = ({ history, playerId, onClose }) => {
+  const [selected, setSelected] = useState(history[0].round);
+  const board = history.find(item => item.round === selected) || history[0];
+  const offset = history[history.length - 1].round === 0 ? 1 : 0;
+  return (
+    <div className="modal-backdrop" onClick={event => event.target === event.currentTarget && onClose()}>
+      <div className="modal-sheet round-history" role="dialog" aria-modal="true" aria-label="Round history">
+        <button className="modal-close" aria-label="Close" onClick={onClose}>×</button>
+        <h2>Round history</h2>
+        <select autoFocus aria-label="Previous round" value={board.round}
+          onChange={event => setSelected(Number(event.target.value))}>
+          {history.map(item => (
+            <option key={item.round} value={item.round}>Round {item.round + offset} · {item.word.toUpperCase()}</option>
+          ))}
+        </select>
+        {Object.keys(board.players).length
+          ? <PlayerBoards board={board} playerId={playerId} archived />
+          : <p>No guesses were submitted this round.</p>}
+        <button className="session-button" onClick={onClose}>Back to game</button>
+      </div>
+    </div>
+  );
+};
+
+const SessionPanel = ({ session, status, online, playerId, iAmDone, onInvite, onShareResult, onRename }) => {
   const [flash, setFlash] = useState('');
 
   const run = async (action) => {
@@ -67,12 +119,6 @@ const SessionPanel = ({ session, status, online, playerId, word, iAmDone, onInvi
       setTimeout(() => setFlash(''), 2500);
     }
   };
-
-  const players = Object.entries(session.players)
-    .map(([id, player]) => ({ id, player, outcome: playerOutcome(player, word) }))
-    .sort((a, b) => a.outcome.score - b.outcome.score
-      || b.player.guesses.length - a.player.guesses.length
-      || a.player.name.localeCompare(b.player.name));
 
   return (
     <div className="session-panel">
@@ -92,22 +138,8 @@ const SessionPanel = ({ session, status, online, playerId, word, iAmDone, onInvi
       </div>
       {flash && <div className="session-flash">{flash}</div>}
 
-      <div className="session-players">
-        {players.map(({ id, player, outcome }) => (
-          <div className={`session-player ${id === playerId ? 'me' : ''}`} key={id}>
-            <div className="session-player-name">
-              <span className={`player-marker ${online.includes(id) ? '' : 'offline'}`}
-                style={{ backgroundColor: playerColor(id) }}>{playerInitial(player.name)}</span>
-              <span className="player-name-text">{player.name || 'Someone'}</span>
-              {id === playerId && <span className="you">(you)</span>}
-            </div>
-            <div className="session-player-outcome">{outcomeText(player, outcome)}</div>
-            <MiniGrid guesses={player.guesses} word={word} showLetters={iAmDone || id === playerId} />
-            {id === playerId && <button className="rename" onClick={onRename}>Change name</button>}
-          </div>
-        ))}
-      </div>
-      {!iAmDone && players.length > 1 &&
+      <PlayerBoards board={session} online={online} playerId={playerId} iAmDone={iAmDone} onRename={onRename} />
+      {!iAmDone && Object.keys(session.players).length > 1 &&
         <div className="session-note">Other players' letters show up once you finish.</div>}
     </div>
   );

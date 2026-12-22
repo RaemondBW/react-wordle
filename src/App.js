@@ -1,9 +1,9 @@
 import './App.css';
-import WordPicker from './WordPicker';
+import WordPicker, { randomAnswer } from './WordPicker';
 import React, { useState, useEffect} from 'react';
 import wordleAnswers from './wordleAnswers.json';
 import { scoreGuess } from './scoring';
-import { SessionModal, NamePrompt, playerOutcome, playerColor, playerInitial, markerRow } from './SessionPanel';
+import { SessionModal, HistoryModal, NamePrompt, playerOutcome, playerColor, playerInitial, markerRow } from './SessionPanel';
 import {
   useRoomSession, newRoomId, isValidRoomId, getPlayerId, isWord, isRound,
   encodeResult, decodeResult,
@@ -161,9 +161,9 @@ const Keyboard = ({ handleKeyPress, letterColors}) => {
   );
 };
 
-const WordleGame = ({ room, playerId, session, status, online,
+const WordleGame = ({ sessionUrl, playerId, session, status, online,
   rename, submit, startRound, isValidWord, notice }) => {
-  const { word, round } = session;
+  const { word } = session;
   const { name, guesses: submittedGuesses } = session.players[playerId];
   const guessIndex = submittedGuesses.length;
   const [draft, setDraft] = useState('');
@@ -173,7 +173,7 @@ const WordleGame = ({ room, playerId, session, status, online,
   const [picking, setPicking] = useState(false);
   const [revealingRow, setRevealingRow] = useState(null);
   const [namePromptOpen, setNamePromptOpen] = useState(false);
-  const [playersOpen, setPlayersOpen] = useState(false);
+  const [panel, setPanel] = useState(null);
   const [announcement, setAnnouncement] = useState(notice);
   useEffect(() => {
     if (!announcement) return;
@@ -183,13 +183,19 @@ const WordleGame = ({ room, playerId, session, status, online,
 
   // Drop focus from whatever opened the modal, or typing on a real keyboard
   // would be ignored (and Enter would just reopen it).
-  const closePlayers = () => {
-    setPlayersOpen(false);
+  const closePanel = () => {
+    setPanel(null);
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   };
 
   const isRevealing = revealingRow !== null;
-  const gameOver = guessIndex >= numberOfGuesses || submittedGuesses.includes(word);
+  const outcome = playerOutcome(session.players[playerId], word);
+  const finished = outcome.done && !isRevealing;
+  const startRandom = () => {
+    const used = new Set((session.history || []).map(board => board.word));
+    used.add(word);
+    startRound(randomAnswer(used));
+  };
   const handleNameSubmit = (value) => {
     rename(value);
     setNamePromptOpen(false);
@@ -210,14 +216,14 @@ const WordleGame = ({ room, playerId, session, status, online,
     });
   });
 
-  const handleInvite = () => shareLink('Play this Wordle with me', gameUrl(word, room, round));
+  const handleInvite = () => shareLink('Play this Wordle with me', sessionUrl());
 
   const handleShareResult = () => {
     const mine = session.players[playerId];
     if (!mine) return Promise.resolve('');
     const outcome = playerOutcome(mine, word);
     const text = `Wordle Pick ${outcome.solved ? outcome.score : 'X'}/${numberOfGuesses}\n${emojiGrid(mine.guesses, word)}`;
-    return shareLink(text, gameUrl(word, room, round, encodeResult(playerId, mine)));
+    return shareLink(text, sessionUrl(encodeResult(playerId, session)));
   };
 
   // Wait until the flip finishes before updating the keyboard.
@@ -227,7 +233,7 @@ const WordleGame = ({ room, playerId, session, status, online,
   );
 
   const handleKeyPress = (letter) => {
-    if (gameOver || isRevealing || namePromptOpen || playersOpen || picking) return;
+    if (outcome.done || isRevealing || namePromptOpen || panel || picking) return;
     setInvalidGuess(false);
     if (letter === '⌫') {
       setDraft(draft.slice(0, -1));
@@ -257,8 +263,8 @@ const WordleGame = ({ room, playerId, session, status, online,
       if (e.target instanceof Element && e.target.closest('input, textarea')) {
         return;
       }
-      if (playersOpen) {
-        if (e.key === 'Escape') closePlayers();
+      if (panel) {
+        if (e.key === 'Escape') closePanel();
         return;
       }
       const focusedButton = e.target instanceof Element ? e.target.closest('button') : null;
@@ -296,26 +302,38 @@ const WordleGame = ({ room, playerId, session, status, online,
       {announcement && <div className="round-notice" role="status">{announcement}</div>}
       <WordleBoard word={word} previousGuesses={previousGuesses} guessIndex={guessIndex}
         invalidGuess={invalidGuess} revealingRow={revealingRow}
-        markers={rowMarkers} onMarkerClick={() => setPlayersOpen(true)}/>
-      <Keyboard handleKeyPress={handleKeyPress} letterColors={keyboardLetterColors}/>
-      {playersOpen &&
+        markers={rowMarkers} onMarkerClick={() => setPanel('players')}/>
+      {finished ? (
+        <section className="round-finish" aria-label="Round complete">
+          <h2>{outcome.solved ? `Solved in ${outcome.score}!` : `The word was ${word.toUpperCase()}`}</h2>
+          <button className="pick-action create-game" onClick={startRandom}>
+            Next random round <span aria-hidden="true">→</span>
+          </button>
+          {online.length > 1 && <p>Starts a new word for everyone, even if they’re still guessing.</p>}
+        </section>
+      ) : <Keyboard handleKeyPress={handleKeyPress} letterColors={keyboardLetterColors}/>}
+      {panel === 'history' &&
+        <HistoryModal history={session.history} playerId={playerId} onClose={closePanel} />
+      }
+      {panel === 'players' &&
         <SessionModal
-          onClose={closePlayers}
+          onClose={closePanel}
           session={session}
           status={status}
           online={online}
           playerId={playerId}
-          word={word}
-          iAmDone={gameOver && !isRevealing}
+          iAmDone={finished}
           onInvite={handleInvite}
           onShareResult={handleShareResult}
           onRename={() => setNamePromptOpen(true)}
         />
       }
       <div className="button new-game">
-        <button className={`button-text new-game-button ${gameOver && !isRevealing ? 'game-over' : ''}`}
-          onClick={() => setPicking(true)}><b>Make a new game!</b></button>
-        <button className="button-text new-game-button friends-button players-button" onClick={() => setPlayersOpen(true)}>
+        <button className="button-text new-game-button" onClick={() => setPicking(true)}>New game</button>
+        {session.history?.length > 0 &&
+          <button className="button-text new-game-button" onClick={() => setPanel('history')}>History</button>
+        }
+        <button className="button-text new-game-button players-button" onClick={() => setPanel('players')}>
           <span className={`dot ${status === 'connected' ? 'online' : 'waiting'}`} />
           <b>Players · {Object.keys(session.players).length}</b>
         </button>
@@ -326,7 +344,7 @@ const WordleGame = ({ room, playerId, session, status, online,
       {picking &&
         <div className="modal-backdrop">
           <div className="modal-sheet" role="dialog" aria-modal="true" aria-label="New game">
-            <WordPicker isValidWord={isValidWord} onStart={startRound} onCancel={() => setPicking(false)}
+            <WordPicker isValidWord={isValidWord} onStart={startRound} onRandom={startRandom} onCancel={() => setPicking(false)}
               group={Object.keys(session.players).length > 1 || online.length > 1} />
           </div>
         </div>
@@ -339,17 +357,20 @@ const Room = ({ game, isValidWord }) => {
   const [playerId] = useState(getPlayerId);
   const state = useRoomSession(game, playerId);
   const { word, round, startedBy } = state.session;
-  const { room } = game;
-
+  // Every invite uses the first board as a permanent address. Result links
+  // carry their own round in the payload, which we strip from the address bar.
+  const { history } = state.session;
+  const first = history?.length ? history[history.length - 1] : state.session;
+  const sessionUrl = (result) => gameUrl(first.word, game.room, first.round, result);
+  const address = sessionUrl();
   useEffect(() => {
-    // Keep the address bar ready to copy, without result data or past rounds.
-    window.history.replaceState(null, '', gameUrl(word, room, round));
-  }, [word, room, round]);
+    if (window.location.href !== address) window.history.replaceState(null, '', address);
+  }, [address]);
 
   // Remount just the board. Drafts, animations and dialogs belong to one
   // round, while the room and its live connections span the whole match.
   const notice = round > game.round && startedBy ? `${startedBy} started a new game` : '';
-  return <WordleGame key={`${round}-${word}`} {...state} room={room}
+  return <WordleGame key={`${round}-${word}`} {...state} sessionUrl={sessionUrl}
     playerId={playerId} isValidWord={isValidWord} notice={notice} />;
 };
 

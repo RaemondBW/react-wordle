@@ -44,14 +44,21 @@ const PlayGuide = () => (
         </svg>
         <div>
           <h3>Play another round</h3>
-          <p>Anyone can start the next round. Everyone still connected comes along.</p>
+          <p>Start a new round for everyone when you’re ready. Open History to see earlier guesses.</p>
         </div>
       </li>
     </ol>
   </section>
 );
 
-const WordPicker = ({ onStart, onCancel, isValidWord, group }) => {
+export const randomAnswer = (exclude) => {
+  // Don't repeat a word from this session until we've used the whole list.
+  const choices = exclude ? wordleAnswers.filter(word => !exclude.has(word)) : wordleAnswers;
+  const pool = choices.length ? choices : wordleAnswers;
+  return pool[Math.floor(Math.random() * pool.length)];
+};
+
+const WordPicker = ({ onStart, onCancel, isValidWord, group, onRandom }) => {
   const [entry, setEntry] = useState('');
   const [selection, setSelection] = useState([0, 0]);
   const [error, setError] = useState('');
@@ -62,7 +69,7 @@ const WordPicker = ({ onStart, onCancel, isValidWord, group }) => {
     else if (!isValidWord(word)) setError('That word isn’t in the list. Try another.');
     else onStart(word);
   };
-  const random = () => onStart(wordleAnswers[Math.floor(Math.random() * wordleAnswers.length)]);
+  const random = onRandom || (() => onStart(randomAnswer()));
 
   const picker = (
     <form className="word-picker" onSubmit={create}>

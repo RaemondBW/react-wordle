@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { EventEmitter } from 'events';
 import Peer from 'peerjs';
 import App from './App';
-import { mergeRound, RoomConnection } from './session';
+import { encodeResult, mergeRoom, mergeRound, RoomConnection } from './session';
 
 jest.mock('peerjs', () => jest.fn());
 Object.defineProperty(window, 'crypto', { value: require('crypto').webcrypto });
@@ -49,13 +49,13 @@ test('random games have a room, and cancelling the next game keeps it and the dr
   const first = urlArgs();
   expect(first.room).toBeTruthy();
   click('A');
-  click('Make a new game!');
+  click('New game');
   click('Cancel');
   expect(urlArgs()).toEqual(first);
   expect(board()).toHaveTextContent('A');
-  click('Make a new game!');
+  click('New game');
   click('Pick a random word');
-  expect(urlArgs()).toMatchObject({ room: first.room, round: '2' });
+  expect(urlArgs()).toEqual(first);
   expect(board()).toHaveTextContent(/^$/);
   expect(Peer).toHaveBeenCalledTimes(1);
 });
@@ -66,7 +66,7 @@ test('a legacy word link gets a room and keeps guesses, but a replay starts fres
   render(<App />);
   expect(urlArgs().room).toBeTruthy();
   expect(board()).toHaveTextContent('CRANE');
-  click('Make a new game!');
+  click('New game');
   fireEvent.change(screen.getByLabelText(/Pick a five-letter/), { target: { value: 'crane' } });
   click('Create game');
   expect(board()).toHaveTextContent(/^$/);
@@ -94,13 +94,13 @@ test('a returning player receives their guesses and follows a new round without 
     conn.emit('data', { t: 'state', session: current });
   });
   expect(board()).toHaveTextContent('S');
-  click('Make a new game!');
+  click('New game');
   act(() => {
     conn.emit('data', { t: 'state', session: { round: 2, word: 'apple', startedBy: 'Pat', players: {} } });
     conn.emit('data', { t: 'state', session: current });
   });
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(urlArgs()).toEqual({ word: 'apple', room, round: '2' });
+  expect(urlArgs()).toEqual({ word: 'crane', room, round: '1' });
   expect(screen.getByRole('status')).toHaveTextContent('Pat started a new game');
   expect(board()).toHaveTextContent(/^$/);
   expect(Peer).toHaveBeenCalledTimes(1);
@@ -152,4 +152,69 @@ test('the home screen explains the game and helps correct invalid words', () => 
   click('Create game');
   expect(board()).toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'How to play' })).toBeNull();
+});
+
+test.each([
+  ['win', ['slate', 'crane']],
+  ['loss', ['slate', 'apple', 'mango', 'raise', 'peach', 'charm']],
+])('a %s allows a random round while someone else is still guessing', (_, guesses) => {
+  const address = { room, word: 'crane', round: '1' };
+  goTo(address);
+  const session = {
+    ...current,
+    players: {
+      [playerId]: { name: 'Sam', guesses, updated: 500 },
+      friend123: { name: 'Pat', guesses: ['bread'], updated: 400 },
+    },
+  };
+  localStorage.setItem('wordle-room-' + room, JSON.stringify(session));
+  const view = render(<App />);
+  click('Next random round');
+  const next = JSON.parse(localStorage.getItem('wordle-room-' + room));
+  expect(next.round).toBe(2);
+  expect(next.word).not.toBe('crane');
+  expect(next.players[playerId].guesses).toEqual([]);
+  expect(urlArgs()).toEqual(address);
+  view.unmount();
+  render(<App />);
+  click('A');
+  click('History');
+  expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
+  expect(screen.getByRole('group', { name: 'BREAD' })).toBeInTheDocument();
+  expect(screen.getByText('Unfinished · 1/6')).toBeInTheDocument();
+  for (const guess of guesses) {
+    expect(screen.getByRole('group', { name: guess.toUpperCase() })).toBeInTheDocument();
+  }
+  click('Back to game');
+  expect(board()).toHaveTextContent(/^A$/);
+  expect(urlArgs()).toEqual(address);
+});
+
+test('a late guess merges into history without replacing the current board or duplicating rounds', () => {
+  const second = mergeRoom(current, { word: 'apple', round: 2, players: {} });
+  const third = mergeRoom(second, { word: 'peach', round: 3, players: {} });
+  const late = { ...current, players: { [playerId]: { name: 'Sam', guesses: ['slate', 'crane'], updated: 200 } } };
+  const updated = mergeRoom(third, late);
+  expect(updated.players).toEqual({});
+  expect(updated.history.map(board => board.word)).toEqual(['apple', 'crane']);
+  expect(updated.history[1].players[playerId].guesses).toEqual(['slate', 'crane']);
+  expect(mergeRoom(updated, third)).toBe(updated);
+  expect(mergeRoom(updated, updated)).toBe(updated);
+  expect(mergeRoom(current, updated)).toEqual(updated);
+});
+
+test('a shared result from a later round opens on the original link and keeps boards separate', () => {
+  const later = { ...current, round: 2, word: 'apple', players: {
+    friend123: { name: 'Pat', guesses: ['peach', 'apple'] },
+  } };
+  goTo({ room, word: 'crane', round: 1, r: encodeResult('friend123', later) });
+  render(<App />);
+  expect(urlArgs()).toEqual({ room, word: 'crane', round: '1' });
+  click('Players · 2');
+  expect(screen.getByText('Solved in 2')).toBeInTheDocument();
+  expect(screen.queryByRole('group', { name: 'APPLE' })).toBeNull();
+  click('Close');
+  click('History');
+  expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
+  expect(screen.queryByText('Pat')).toBeNull();
 });

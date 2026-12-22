@@ -126,6 +126,44 @@ export const mergeRound = (current, incoming) => {
   return { word, round, startedBy: cleanName(incoming.startedBy), ...cleanSession(incoming) };
 };
 
+// Keep the latest board live. Older packets (including a player's last
+// guess in flight during a round change) can only update archived boards.
+// Snapshots never contain nested history. Keep references stable on replay
+// so relaying a peer's copy doesn't start an endless broadcast loop.
+export const mergeRoom = (current, incoming) => {
+  const live = mergeRound(current, incoming);
+  if (!isRound(incoming?.round) || !isWord(incoming.word) || !incoming.players) return live;
+  const previous = current.history || [];
+  const updates = Array.isArray(incoming.history) ? incoming.history : [];
+  if (live.round === current.round && incoming.round === live.round && !updates.length) {
+    return live === current || !previous.length ? live : { ...live, history: previous };
+  }
+
+  const byRound = new Map(previous.map(board => [board.round, board]));
+  const archive = (board) => {
+    if (!isRound(board?.round) || board.round >= live.round || !isWord(board.word)
+        || !board.players || typeof board.players !== 'object') return;
+    const { word, round } = board;
+    const saved = byRound.get(round);
+    if (saved && saved.word > word) return;
+    const { players } = cleanSession(board);
+    // Opening the original URL while joining a later round doesn't make
+    // someone a participant in the first round.
+    for (const id of Object.keys(players)) {
+      if (!players[id].guesses.length) delete players[id];
+    }
+    const snapshot = { word, round, players };
+    byRound.set(round, saved?.word === word ? mergeSessions(saved, snapshot) : snapshot);
+  };
+  archive(current);
+  archive(incoming);
+  updates.forEach(archive);
+  if (byRound.size === previous.length && previous.every(board => byRound.get(board.round) === board)) {
+    return !previous.length || live.history === previous ? live : { ...live, history: previous };
+  }
+  return { ...live, history: Array.from(byRound.values()).sort((a, b) => b.round - a.round) };
+};
+
 const boardKey = (room, { round, word }) => `${room}-${round}-${word}`;
 
 const parseJson = (text) => {
@@ -139,17 +177,17 @@ const parseJson = (text) => {
 const loadBoard = ({ room, word, round, result }, playerId, name) => {
   const key = boardKey(room, { round, word });
   const stored = parseJson(storage.get(`wordle-room-${room}`));
-  let session = mergeRound({ word, round, players: {} }, stored);
-  if (session.round === round && session.word === word) {
-    if (result) session = mergeSessions(session, result);
-    // Only links from the old app can import guesses keyed by answer.
-    const sources = [Cookies.get(key), storage.get(`wordle-guesses-${key}`)];
-    if (round === 0) sources.push(Cookies.get(word), storage.get(`wordle-guesses-${word}`));
-    for (const source of sources) {
-      const player = cleanPlayer({ guesses: parseJson(source), name });
-      if (player) session = mergeSessions(session, { players: { [playerId]: player } });
-    }
+  let session = { word, round, players: {} };
+  // The URL always seeds the original round. A result may be from any
+  // later round, and local storage or another player may be further ahead.
+  const sources = [Cookies.get(key), storage.get(`wordle-guesses-${key}`)];
+  if (round === 0) sources.push(Cookies.get(word), storage.get(`wordle-guesses-${word}`));
+  for (const source of sources) {
+    const player = cleanPlayer({ guesses: parseJson(source), name });
+    if (player) session = mergeSessions(session, { players: { [playerId]: player } });
   }
+  if (result) session = mergeRoom(session, { word, round, ...result });
+  session = mergeRoom(session, stored);
   return withPlayer(session, playerId, name);
 };
 
@@ -162,7 +200,10 @@ const withPlayer = (session, id, name, guesses = session.players[id]?.guesses ||
 
 // Result links carry one player's entry so it can reach people who were never
 // online at the same time as them.
-export const encodeResult = (playerId, player) => JSON.stringify({ id: playerId, n: player.name, g: player.guesses });
+export const encodeResult = (playerId, { word, round, players }) => {
+  const player = players[playerId];
+  return JSON.stringify({ id: playerId, n: player.name, g: player.guesses, word, round });
+};
 
 export const decodeResult = (text) => {
   try {
@@ -171,7 +212,11 @@ export const decodeResult = (text) => {
       return null;
     }
     const player = cleanPlayer({ name: data.n, guesses: data.g, updated: 0 });
-    return player ? { players: { [data.id]: player } } : null;
+    if (!player) return null;
+    const result = { players: { [data.id]: player } };
+    if (data.round === undefined && data.word === undefined) return result;
+    if (!isRound(data.round) || !isWord(data.word)) return null;
+    return { ...result, word: data.word, round: data.round };
   } catch (e) {
     return null;
   }
@@ -439,7 +484,7 @@ export const useRoomSession = (game, playerId) => {
 
   const merge = useCallback((incoming) => {
     setSession((current) => {
-      const next = mergeRound(current, incoming);
+      const next = mergeRoom(current, incoming);
       // A peer may have recovered our guesses, or another tab may have
       // renamed us. Only create an entry when arriving on a fresh board.
       if (next.players[playerId]) return next;
@@ -478,9 +523,13 @@ export const useRoomSession = (game, playerId) => {
   }, [guesses, key]);
 
   useEffect(() => {
+    // New connections always get the full history in their handshake.
+    // Routine guesses only need to send the current board.
+    const { history, ...board } = session;
+    const historyChanged = sessionRef.current.history !== history;
     sessionRef.current = session;
     storage.set(`wordle-room-${room}`, JSON.stringify(session));
-    connectionRef.current?.sendSession(session);
+    connectionRef.current?.sendSession(historyChanged ? session : board);
   }, [room, session]);
 
   useEffect(() => {
