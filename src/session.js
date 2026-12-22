@@ -63,7 +63,7 @@ export const getPlayerId = () => {
   return id;
 };
 
-export const getSavedName = () => storage.get('wordle-player-name') || '';
+export const getSavedName = () => cleanName(storage.get('wordle-player-name'));
 export const saveName = (name) => storage.set('wordle-player-name', name);
 
 export const cleanName = (name) => (typeof name === 'string' ? name.trim().slice(0, MAX_NAME_LENGTH) : '');
@@ -471,10 +471,10 @@ export class RoomConnection {
   }
 }
 
-export const useRoomSession = (game, playerId) => {
+export const useRoomSession = (game, playerId, initialName) => {
   const { room } = game;
   const [session, setSession] = useState(() => {
-    const name = getSavedName() || `Guest ${playerId.slice(-4).toUpperCase()}`;
+    const name = initialName || `Guest ${playerId.slice(-4).toUpperCase()}`;
     return loadBoard(game, playerId, name);
   });
   const [status, setStatus] = useState('connecting');

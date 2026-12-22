@@ -7,7 +7,7 @@ import { scoreGuess } from './scoring';
 import { SessionModal, HistoryModal, NamePrompt, playerOutcome, playerColor, playerInitial, markerRow } from './SessionPanel';
 import {
   useRoomSession, newRoomId, isValidRoomId, getPlayerId, isWord, isRound,
-  encodeResult, decodeResult,
+  encodeResult, decodeResult, getSavedName, saveName,
 } from './session';
 
 const wordLength = 5;
@@ -39,9 +39,10 @@ const readGame = () => {
   const args = parseUrlArgs();
   const word = args.word?.toLowerCase();
   if (!isWord(word)) return null;
-  const room = isValidRoomId(args.room) ? args.room : newRoomId();
+  const invited = isValidRoomId(args.room);
+  const room = invited ? args.room : newRoomId();
   const round = isRound(Number(args.round)) ? Number(args.round) : 0;
-  return { word, room, round, result: args.r ? decodeResult(args.r) : null };
+  return { word, room, round, invited, result: args.r ? decodeResult(args.r) : null };
 };
 
 const emojiGrid = (guesses, word) => guesses
@@ -389,8 +390,29 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
 };
 
 const Room = ({ game, isValidWord }) => {
+  const [name, setName] = useState(getSavedName);
+
+  // An invitee should appear to peers only after choosing their name.
+  // Creating a game still goes straight to the board.
+  if (game.invited && !name) {
+    const join = (value) => {
+      saveName(value);
+      setName(value);
+    };
+    return (
+      <main className="pick-home join-game">
+        <img className="tile-friends" src={friends} width="360" height="170" alt="" />
+        <GameTitle />
+        <NamePrompt onSubmit={join} />
+      </main>
+    );
+  }
+  return <ConnectedRoom game={game} isValidWord={isValidWord} initialName={name} />;
+};
+
+const ConnectedRoom = ({ game, isValidWord, initialName }) => {
   const [playerId] = useState(getPlayerId);
-  const state = useRoomSession(game, playerId);
+  const state = useRoomSession(game, playerId, initialName);
   const { word, round, startedBy } = state.session;
   // Every invite uses the first board as a permanent address. Result links
   // carry their own round in the payload, which we strip from the address bar.

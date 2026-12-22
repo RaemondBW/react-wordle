@@ -154,24 +154,31 @@ export const SessionModal = ({ onClose, ...props }) => (
   </div>
 );
 
-export const NamePrompt = ({ initialName, onSubmit, onCancel }) => {
+export const NamePrompt = ({ initialName = '', onSubmit, onCancel }) => {
   const [name, setName] = useState(initialName);
-  const submit = (e) => {
-    e.preventDefault();
-    if (name.trim()) onSubmit(name);
+  const submit = (event) => {
+    event.preventDefault();
+    if (name.trim()) onSubmit(name.trim());
   };
-  return (
-    <div className="modal-backdrop">
-      <form className="name-prompt" onSubmit={submit}>
-        <b>What should your friends call you?</b>
-        <input autoFocus maxLength={20} value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
+  const form = (
+    <form className="name-prompt" onSubmit={submit}>
+      <label htmlFor="player-name">What should your friends call you?</label>
+      <input id="player-name" autoFocus required maxLength={20} value={name} autoComplete="nickname"
+        onChange={(event) => setName(event.target.value)} placeholder="Your name" />
+      {onCancel ? (
         <div className="session-actions">
-          {onCancel && <button type="button" className="session-button secondary" onClick={onCancel}>Cancel</button>}
+          <button type="button" className="session-button secondary" onClick={onCancel}>Cancel</button>
           <button type="submit" className="session-button" disabled={!name.trim()}>Save name</button>
         </div>
-      </form>
-    </div>
+      ) : (
+        <>
+          <button type="submit" className="pick-action create-game" disabled={!name.trim()}>Join game</button>
+          <p className="pick-hint">You can change your name later in Players.</p>
+        </>
+      )}
+    </form>
   );
+  return onCancel ? <div className="modal-backdrop">{form}</div> : form;
 };
 
 export default SessionPanel;

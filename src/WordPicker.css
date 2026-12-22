@@ -198,6 +198,41 @@
   fill: #ffcf53;
 }
 
+.join-game .name-prompt {
+  box-sizing: border-box;
+  max-width: 348px;
+  padding: 0;
+  background: transparent;
+  gap: 16px;
+}
+
+.join-game .name-prompt input {
+  font: 800 20px Nunito, system-ui, sans-serif;
+  background: #fffefa;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  height: 50px;
+  min-width: 0;
+}
+
+.join-game .name-prompt input:focus {
+  outline: 3px solid #abd4b6;
+  outline-offset: 1px;
+}
+
+.join-game .create-game, .join-game .pick-hint {
+  margin: 0;
+}
+
+.join-game .create-game:disabled {
+  background: #e9eee9;
+  color: #536156;
+  border-color: #adb6af;
+  box-shadow: none;
+  transform: none;
+  cursor: default;
+}
+
 .pick-action:focus-visible {
   outline: 3px solid #2672ae;
   outline-offset: 5px;

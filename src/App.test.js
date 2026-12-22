@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { EventEmitter } from 'events';
+import Cookies from 'js-cookie';
 import Peer from 'peerjs';
 import App from './App';
 import { encodeResult, mergeRoom, mergeRound, RoomConnection } from './session';
@@ -21,6 +22,7 @@ const fakePeer = () => Object.assign(new EventEmitter(), { destroy: jest.fn() })
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/wordle/');
+  Object.keys(Cookies.get()).forEach((key) => Cookies.remove(key, { path: window.location.pathname }));
   localStorage.clear();
   localStorage.setItem('wordle-player-id', playerId);
   localStorage.setItem('wordle-player-name', 'Sam');
@@ -255,4 +257,55 @@ test('the native invite includes a friendly message and the clean session link',
   } finally {
     delete navigator.share;
   }
+});
+
+test('new invitees enter a name before connecting and keep it across rounds, reloads and rooms', () => {
+  localStorage.clear();
+  goTo({ word: 'crane', room, round: 1 });
+  const link = window.location.href;
+  const { unmount } = render(<App />);
+  const field = screen.getByRole('textbox', { name: /What should your friends call you/ });
+  expect(field).toHaveFocus();
+  fireEvent.change(field, { target: { value: '   ' } });
+  expect(screen.getByRole('button', { name: 'Join game' })).toBeDisabled();
+  expect(Peer).not.toHaveBeenCalled();
+  expect(localStorage.getItem('wordle-room-' + room)).toBeNull();
+
+  fireEvent.change(field, { target: { value: '  Jamie  ' } });
+  click('Join game');
+  expect(localStorage.getItem('wordle-player-name')).toBe('Jamie');
+  expect(Peer).toHaveBeenCalledTimes(1);
+  expect(window.location.href).toBe(link);
+  expect(board()).toHaveTextContent(/^$/);
+  click('New game');
+  click('Pick a random word');
+  click('Players · 1');
+  expect(screen.getByText('Jamie')).toBeInTheDocument();
+  unmount();
+
+  const { unmount: closeRoom } = render(<App />);
+  expect(board()).toBeInTheDocument();
+  click('Players · 1');
+  click('Change name');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Pat' } });
+  click('Save name');
+  closeRoom();
+
+  goTo({ room: 'anotherroom', word: 'apple', round: 1 });
+  render(<App />);
+  click('Players · 1');
+  expect(screen.getByText('Pat')).toBeInTheDocument();
+});
+
+test('the first join preserves a result link until the name is submitted', () => {
+  localStorage.setItem('wordle-player-name', '   ');
+  goTo({ room, word: 'crane', round: 1, r: JSON.stringify({ id: 'friend123', n: 'Pat', g: ['crane'] }) });
+  render(<App />);
+  expect(urlArgs().r).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Sam' } });
+  click('Join game');
+  expect(urlArgs().r).toBeUndefined();
+  click('Players · 2');
+  expect(screen.getByText('Pat')).toBeInTheDocument();
+  expect(screen.getByText('Sam')).toBeInTheDocument();
 });
