@@ -218,3 +218,39 @@ test('a shared result from a later round opens on the original link and keeps bo
   expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
   expect(screen.queryByText('Pat')).toBeNull();
 });
+
+test('the board invite copies the original URL in a later solo round without losing a draft', async () => {
+  const writeText = jest.fn().mockResolvedValue();
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  try {
+    goTo({ room, word: 'crane', round: 1 });
+    render(<App />);
+    const original = window.location.href;
+    click('New game');
+    click('Pick a random word');
+    click('A');
+    click('Invite friends');
+    expect(await screen.findByText('Link copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(original);
+    expect(board()).toHaveTextContent(/^A$/);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  } finally {
+    delete navigator.clipboard;
+  }
+});
+
+test('the native invite includes a friendly message and the clean session link', () => {
+  const share = jest.fn().mockResolvedValue();
+  Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+  try {
+    goTo({ room, word: 'crane', round: 1 });
+    render(<App />);
+    click('Invite friends');
+    expect(share).toHaveBeenCalledWith({
+      text: 'Join me for a game of Wordle Pick!',
+      url: window.location.href,
+    });
+  } finally {
+    delete navigator.share;
+  }
+});

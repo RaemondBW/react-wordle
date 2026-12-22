@@ -56,9 +56,10 @@
 .game {
   --key-height: min(60px, 7.5dvh);
   --bar-height: 60px;
+  --invite-height: clamp(84px, 12dvh, 106px);
   --tile: min(
     60px,
-    calc((100dvh - 3 * var(--key-height) - var(--bar-height) - 20px - env(safe-area-inset-bottom)) / 6),
+    calc((100dvh - 3 * var(--key-height) - var(--bar-height) - var(--invite-height) - 20px - env(safe-area-inset-bottom)) / 6),
     calc((100vw - 100px) / 5)
   );
 }
@@ -497,22 +498,6 @@ html, body {
   text-decoration: underline;
 }
 
-.round-notice {
-  position: fixed;
-  top: max(10px, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2;
-  width: max-content;
-  max-width: 85vw;
-  pointer-events: none;
-  background: #333;
-  color: white;
-  font-size: 14px;
-  padding: 10px 16px;
-  border-radius: 6px;
-}
-
 .round-finish, .round-history {
   --ink: #202d29;
   --green: #19724d;
@@ -585,4 +570,71 @@ html, body {
   .round-finish {
     height: calc(3 * var(--key-height) + 40px);
   }
+}
+
+.game-invite {
+  height: var(--invite-height);
+  flex: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: clamp(10px, 4vw, 24px);
+  font-family: Nunito, system-ui, sans-serif;
+}
+
+.game-invite img {
+  width: min(32vw, 132px);
+  height: auto;
+}
+
+.game-invite > div {
+  width: min(55vw, 190px);
+}
+
+.invite-button {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  padding: 0 6px;
+  min-height: 42px;
+  font: 900 16px Nunito, system-ui, sans-serif;
+  color: white;
+  background: #19724d;
+  border: 2px solid #202d29;
+  border-radius: 12px;
+  box-shadow: 0 2px 0 #202d29;
+}
+
+.invite-button:hover {
+  background: #125d3e;
+}
+
+.invite-button:active {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+
+.invite-hint {
+  margin-top: 6px;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 700;
+  color: #506058;
+}
+
+@media (max-height: 560px) {
+  .game { --invite-height: 50px; }
+  .game-invite img { display: none; }
+  .game-invite > div {
+    display: flex;
+    align-items: center;
+    width: min(96%, 380px);
+    gap: 10px;
+  }
+  .invite-hint { flex: 1; margin: 0; }
+  .invite-button { width: auto; min-height: 38px; padding: 0 10px; }
 }

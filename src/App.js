@@ -1,4 +1,5 @@
 import './App.css';
+import friends from './tile-friends.svg';
 import WordPicker, { randomAnswer } from './WordPicker';
 import React, { useState, useEffect} from 'react';
 import wordleAnswers from './wordleAnswers.json';
@@ -48,22 +49,53 @@ const emojiGrid = (guesses, word) => guesses
   .join('\n');
 
 // Share sheet on phones, clipboard elsewhere. Returns a message to show, if any.
-const shareLink = async (text, url) => {
+const shareLink = async (url, resultText) => {
   if (navigator.share) {
     try {
-      await navigator.share({ text, url });
+      await navigator.share({ text: resultText || 'Join me for a game of Wordle Pick!', url });
       return '';
     } catch (e) {
       if (e && e.name === 'AbortError') return '';
     }
   }
   try {
-    await navigator.clipboard.writeText(`${text}\n${url}`);
+    await navigator.clipboard.writeText(resultText ? `${resultText}\n${url}` : url);
     return 'Link copied';
   } catch (e) {
     window.prompt('Copy this link:', url);
     return '';
   }
+};
+
+const InviteFriends = ({ onInvite, announcement }) => {
+  const [feedback, setFeedback] = useState('');
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(''), 3000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+
+  const invite = async (event) => {
+    // Pointer users can continue typing a guess when the share sheet closes.
+    if (event.detail) event.currentTarget.blur();
+    setFeedback(await onInvite());
+  };
+
+  return (
+    <header className="game-invite">
+      <img src={friends} alt="" width="120" height="57" />
+      <div>
+        <button type="button" className="invite-button" onClick={invite}>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+            strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={feedback ? 'm5 12 4 4L19 6' : 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'} />
+          </svg>
+          <span aria-live="polite">{feedback || 'Invite friends'}</span>
+        </button>
+        <div className="invite-hint" role="status">{announcement || 'One link for every round'}</div>
+      </div>
+    </header>
+  );
 };
 
 const getKeyboardLetterColors = (guesses, answer) => {
@@ -216,14 +248,14 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
     });
   });
 
-  const handleInvite = () => shareLink('Play this Wordle with me', sessionUrl());
+  const handleInvite = () => shareLink(sessionUrl());
 
   const handleShareResult = () => {
     const mine = session.players[playerId];
     if (!mine) return Promise.resolve('');
     const outcome = playerOutcome(mine, word);
     const text = `Wordle Pick ${outcome.solved ? outcome.score : 'X'}/${numberOfGuesses}\n${emojiGrid(mine.guesses, word)}`;
-    return shareLink(text, sessionUrl(encodeResult(playerId, session)));
+    return shareLink(sessionUrl(encodeResult(playerId, session)), text);
   };
 
   // Wait until the flip finishes before updating the keyboard.
@@ -299,7 +331,7 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
 
   return (
     <div className="game">
-      {announcement && <div className="round-notice" role="status">{announcement}</div>}
+      <InviteFriends onInvite={handleInvite} announcement={announcement} />
       <WordleBoard word={word} previousGuesses={previousGuesses} guessIndex={guessIndex}
         invalidGuess={invalidGuess} revealingRow={revealingRow}
         markers={rowMarkers} onMarkerClick={() => setPanel('players')}/>

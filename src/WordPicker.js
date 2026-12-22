@@ -18,7 +18,7 @@ const PlayGuide = () => (
         </svg>
         <div>
           <h3>Share the link</h3>
-          <p>Send friends the game URL from your address bar. They join when they open it.</p>
+          <p>Tap <strong>Invite friends</strong> on the board. Anyone who opens your link can play along.</p>
         </div>
       </li>
       <li>
