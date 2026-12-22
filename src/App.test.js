@@ -1,8 +1,136 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { EventEmitter } from 'events';
+import Peer from 'peerjs';
 import App from './App';
+import { mergeRound, RoomConnection } from './session';
 
-test('renders learn react link', () => {
+jest.mock('peerjs', () => jest.fn());
+Object.defineProperty(window, 'crypto', { value: require('crypto').webcrypto });
+
+const room = 'abcd1234';
+const playerId = 'player1234';
+const current = {
+  word: 'crane', round: 1,
+  players: { [playerId]: { name: 'Sam', guesses: ['slate'], updated: 100 } },
+};
+const urlArgs = () => Object.fromEntries(new URLSearchParams(atob(window.location.search.slice(1))));
+const goTo = (params) => window.history.replaceState(null, '', '/wordle/?' + btoa(new URLSearchParams(params)));
+const board = () => screen.getByRole('group', { name: 'Game board' });
+const click = (name) => fireEvent.click(screen.getByRole('button', { name }));
+const fakePeer = () => Object.assign(new EventEmitter(), { destroy: jest.fn() });
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/wordle/');
+  localStorage.clear();
+  localStorage.setItem('wordle-player-id', playerId);
+  localStorage.setItem('wordle-player-name', 'Sam');
+  global.fetch = jest.fn(() => Promise.reject(new Error('offline')));
+  Peer.mockReset().mockImplementation(fakePeer);
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+test('a custom game immediately has a shareable address, without a name prompt', () => {
+  localStorage.clear();
   render(<App />);
-  const linkElement = screen.getByText(/learn react/i);
-  expect(linkElement).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText(/Pick a 5/), { target: { value: 'CRANE' } });
+  click('Make Game!');
+  expect(urlArgs()).toEqual({ word: 'crane', room: expect.stringMatching(/^[a-z0-9]{10}$/), round: '1' });
+  expect(Peer).toHaveBeenCalledWith('raemond-wordle-' + urlArgs().room, expect.anything());
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByText('Players · 1')).toBeInTheDocument();
+});
+
+test('random games have a room, and cancelling the next game keeps it and the draft', () => {
+  render(<App />);
+  click('Pick a random word');
+  const first = urlArgs();
+  expect(first.room).toBeTruthy();
+  click('A');
+  click('Make a new game!');
+  click('Cancel');
+  expect(urlArgs()).toEqual(first);
+  expect(board()).toHaveTextContent('A');
+  click('Make a new game!');
+  click('Pick a random word');
+  expect(urlArgs()).toMatchObject({ room: first.room, round: '2' });
+  expect(board()).toHaveTextContent(/^$/);
+  expect(Peer).toHaveBeenCalledTimes(1);
+});
+
+test('a legacy word link gets a room and keeps guesses, but a replay starts fresh', () => {
+  localStorage.setItem('wordle-guesses-crane', JSON.stringify(['crane']));
+  goTo({ word: 'crane' });
+  render(<App />);
+  expect(urlArgs().room).toBeTruthy();
+  expect(board()).toHaveTextContent('CRANE');
+  click('Make a new game!');
+  fireEvent.change(screen.getByLabelText(/Pick a 5/), { target: { value: 'crane' } });
+  click('Make Game!');
+  expect(board()).toHaveTextContent(/^$/);
+});
+
+test('a result link imports the player and strips the result from the address', () => {
+  goTo({ room, word: 'crane', round: 1, r: JSON.stringify({ id: 'friend123', n: 'Pat', g: ['crane'] }) });
+  render(<App />);
+  expect(urlArgs()).toEqual({ word: 'crane', room, round: '1' });
+  click('Players · 2');
+  expect(screen.getByText('Pat')).toBeInTheDocument();
+  expect(screen.getByText('Solved in 1')).toBeInTheDocument();
+});
+
+test('a returning player receives their guesses and follows a new round without reconnecting', () => {
+  goTo({ room, word: 'crane', round: 1 });
+  const peer = fakePeer();
+  Peer.mockImplementationOnce(() => peer);
+  render(<App />);
+  const conn = Object.assign(new EventEmitter(), { peer: 'other', open: true, send: jest.fn(), close: jest.fn() });
+  act(() => {
+    peer.emit('open');
+    peer.emit('connection', conn);
+    conn.emit('open');
+    conn.emit('data', { t: 'state', session: current });
+  });
+  expect(board()).toHaveTextContent('S');
+  click('Make a new game!');
+  act(() => {
+    conn.emit('data', { t: 'state', session: { round: 2, word: 'apple', startedBy: 'Pat', players: {} } });
+    conn.emit('data', { t: 'state', session: current });
+  });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(urlArgs()).toEqual({ word: 'apple', room, round: '2' });
+  expect(screen.getByRole('status')).toHaveTextContent('Pat started a new game');
+  expect(board()).toHaveTextContent(/^$/);
+  expect(Peer).toHaveBeenCalledTimes(1);
+});
+
+test('concurrent starts converge and stale or malformed updates cannot mix boards', () => {
+  const a = { word: 'apple', round: 2, players: {} };
+  const b = { word: 'crane', round: 2, startedBy: 'Sam', players: {} };
+  expect(mergeRound(a, b)).toEqual(mergeRound(b, a));
+  expect(mergeRound(b, current)).toBe(b);
+  expect(mergeRound(b, { players: current.players })).toBe(b);
+  expect(mergeRound(b, { round: 3, word: 'https://example.org' })).toBe(b);
+});
+
+test('timeouts retry both kinds of broker handshake, and a late open cannot revive an old peer', () => {
+  jest.useFakeTimers();
+  const callbacks = { onStatus: jest.fn(), onOnline: jest.fn() };
+  const connection = new RoomConnection(room, playerId, callbacks);
+  connection.start();
+  const first = Peer.mock.results[0].value;
+  jest.advanceTimersByTime(10000);
+  expect(first.destroy).toHaveBeenCalled();
+  first.emit('open');
+  expect(callbacks.onStatus).toHaveBeenLastCalledWith('reconnecting');
+  connection.wake();
+  Peer.mock.results[1].value.emit('error', { type: 'unavailable-id' });
+  const client = Peer.mock.results[2].value;
+  jest.advanceTimersByTime(10000);
+  expect(client.destroy).toHaveBeenCalled();
+  connection.stop();
+  jest.advanceTimersByTime(60000);
+  expect(Peer).toHaveBeenCalledTimes(3);
 });

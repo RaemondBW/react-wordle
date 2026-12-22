@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Cookies from 'js-cookie';
 import Peer from 'peerjs';
 
 // Shared "play with friends" sessions, with no server of our own.
@@ -14,7 +15,6 @@ import Peer from 'peerjs';
 // browser to browser.
 
 const PEER_PREFIX = 'raemond-wordle-';
-const WORD_LENGTH = 5;
 const MAX_GUESSES = 6;
 const MAX_NAME_LENGTH = 20;
 
@@ -22,7 +22,8 @@ const HEARTBEAT_MS = 4000;
 const STALE_MS = 13000;
 const CONNECT_TIMEOUT_MS = 10000;
 
-export const EMPTY_SESSION = { players: {} };
+export const isWord = (word) => typeof word === 'string' && /^[a-z]{5}$/.test(word);
+export const isRound = (round) => Number.isSafeInteger(round) && round >= 0 && round <= 1000000000;
 
 const storage = {
   get(key) {
@@ -72,9 +73,7 @@ const cleanPlayer = (player) => {
   if (!player || typeof player !== 'object' || !Array.isArray(player.guesses)) {
     return null;
   }
-  const guesses = player.guesses
-    .filter((g) => typeof g === 'string' && new RegExp(`^[a-z]{${WORD_LENGTH}}$`).test(g))
-    .slice(0, MAX_GUESSES);
+  const guesses = player.guesses.filter(isWord).slice(0, MAX_GUESSES);
   const updated = Number.isFinite(player.updated) ? player.updated : 0;
   return { name: cleanName(player.name), guesses, updated };
 };
@@ -107,15 +106,58 @@ export const mergeSessions = (current, incoming) => {
       players[id] = theirs;
     }
   });
-  return players ? { players } : current;
+  return players ? { ...current, players } : current;
 };
 
-const loadSession = (room) => {
-  try {
-    return cleanSession(JSON.parse(storage.get(`wordle-room-${room}`)));
-  } catch (e) {
-    return EMPTY_SESSION;
+// The room is the stable PeerJS address. A round identifies one board in it.
+// Concurrent starts converge on the same board regardless of delivery order.
+export const mergeRound = (current, incoming) => {
+  if (!incoming || typeof incoming !== 'object' || !incoming.players || typeof incoming.players !== 'object') return current;
+  const { word, round } = incoming;
+  // Only original, unversioned rooms can accept the old players-only payload.
+  if (round === undefined && word === undefined && current.round === 0) {
+    return mergeSessions(current, cleanSession(incoming));
   }
+  if (!isRound(round) || !isWord(word)) return current;
+  if (round === current.round && word === current.word) {
+    return mergeSessions(current, cleanSession(incoming));
+  }
+  if (round < current.round || (round === current.round && word < current.word)) return current;
+  return { word, round, startedBy: cleanName(incoming.startedBy), ...cleanSession(incoming) };
+};
+
+const boardKey = (room, { round, word }) => `${room}-${round}-${word}`;
+
+const parseJson = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+const loadBoard = ({ room, word, round, result }, playerId, name) => {
+  const key = boardKey(room, { round, word });
+  const stored = parseJson(storage.get(`wordle-room-${room}`));
+  let session = mergeRound({ word, round, players: {} }, stored);
+  if (session.round === round && session.word === word) {
+    if (result) session = mergeSessions(session, result);
+    // Only links from the old app can import guesses keyed by answer.
+    const sources = [Cookies.get(key), storage.get(`wordle-guesses-${key}`)];
+    if (round === 0) sources.push(Cookies.get(word), storage.get(`wordle-guesses-${word}`));
+    for (const source of sources) {
+      const player = cleanPlayer({ guesses: parseJson(source), name });
+      if (player) session = mergeSessions(session, { players: { [playerId]: player } });
+    }
+  }
+  return withPlayer(session, playerId, name);
+};
+
+const withPlayer = (session, id, name, guesses = session.players[id]?.guesses || []) => {
+  const mine = session.players[id];
+  if (mine && mine.name === name && mine.guesses === guesses) return session;
+  const player = { name, guesses, updated: Date.now() };
+  return { ...session, players: { ...session.players, [id]: player } };
 };
 
 // Result links carry one player's entry so it can reach people who were never
@@ -135,7 +177,7 @@ export const decodeResult = (text) => {
   }
 };
 
-class RoomConnection {
+export class RoomConnection {
   constructor(room, playerId, callbacks) {
     this.room = room;
     this.playerId = playerId;
@@ -157,27 +199,39 @@ class RoomConnection {
     this.callbacks.onStatus(status);
   }
 
+  // Bound both the broker handshake and the WebRTC connection. A stalled
+  // socket may never emit open, error or close after a network change.
+  watchConnection() {
+    clearTimeout(this.connectTimer);
+    this.deadline = Date.now() + CONNECT_TIMEOUT_MS;
+    this.connectTimer = setTimeout(() => this.retry(), CONNECT_TIMEOUT_MS);
+  }
+
   start() {
     this.teardown();
     const generation = this.generation;
     const current = () => generation === this.generation && !this.stopped;
-    this.setStatus('connecting');
+    if (!this.attempts) this.setStatus('connecting');
+    this.watchConnection();
 
     // Try to be the hub first; if someone already is, join them instead.
     const peer = new Peer(PEER_PREFIX + this.room, { debug: 0 });
     this.peer = peer;
     peer.on('open', () => {
       if (!current()) return;
+      clearTimeout(this.connectTimer);
       this.role = 'host';
       this.attempts = 0;
       this.setStatus('connected');
       this.publishOnline();
     });
     peer.on('connection', (conn) => {
-      if (current()) this.acceptClient(conn);
+      if (current()) this.acceptClient(conn, current);
     });
     peer.on('error', (err) => {
       if (!current()) return;
+      // One failed incoming WebRTC connection must not evict the whole room.
+      if (this.role === 'host' && ['webrtc', 'peer-unavailable'].includes(err.type)) return;
       if (err.type === 'unavailable-id') {
         this.generation++;
         peer.destroy();
@@ -194,16 +248,15 @@ class RoomConnection {
 
   joinHost(generation) {
     const current = () => generation === this.generation && !this.stopped;
-    const peer = new Peer({ debug: 0 });
+    this.watchConnection();
+    const peer = new Peer(PEER_PREFIX + 'client-' + randomId(16), { debug: 0 });
     this.peer = peer;
     this.role = 'client';
     peer.on('open', () => {
       if (!current()) return;
       const conn = peer.connect(PEER_PREFIX + this.room, { reliable: true });
+      if (!current() || !conn) return;
       this.hostConn = conn;
-      this.connectTimer = setTimeout(() => {
-        if (current() && this.status !== 'connected') this.retry();
-      }, CONNECT_TIMEOUT_MS);
       conn.on('open', () => {
         if (!current()) return;
         clearTimeout(this.connectTimer);
@@ -225,24 +278,27 @@ class RoomConnection {
         if (current()) this.retry(true);
       });
     });
-    peer.on('error', () => {
-      // Usually "peer-unavailable": the hub left between our two attempts.
-      if (current()) this.retry(true);
+    peer.on('error', (err) => {
+      // An established data channel can outlive the signaling socket.
+      if (!current()) return;
+      if (this.hostConn?.open && ['network', 'socket-error', 'socket-closed'].includes(err.type)) return;
+      this.retry(true);
     });
     peer.on('disconnected', () => {
       if (current() && this.status !== 'connected') this.retry();
     });
   }
 
-  acceptClient(conn) {
+  acceptClient(conn, current) {
     conn.on('open', () => {
+      if (!current()) return conn.close();
       this.clients.set(conn.peer, { conn, playerId: null, lastSeen: Date.now() });
       conn.send({ t: 'state', session: this.callbacks.getSession() });
       this.publishOnline();
     });
     conn.on('data', (msg) => {
       const client = this.clients.get(conn.peer);
-      if (!client) return;
+      if (!current() || client?.conn !== conn) return;
       client.lastSeen = Date.now();
       if (msg && msg.t === 'hello' && typeof msg.playerId === 'string') {
         client.playerId = msg.playerId;
@@ -263,8 +319,8 @@ class RoomConnection {
   receive(msg) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.t === 'state') {
-      this.callbacks.onSession(cleanSession(msg.session));
-    } else if (msg.t === 'online' && Array.isArray(msg.ids)) {
+      this.callbacks.onSession(msg.session);
+    } else if (this.role === 'client' && msg.t === 'online' && Array.isArray(msg.ids)) {
       this.callbacks.onOnline(msg.ids.filter((id) => typeof id === 'string'));
     }
   }
@@ -326,9 +382,12 @@ class RoomConnection {
   // Coming back to the tab: phones often drop connections in the background.
   wake() {
     if (this.stopped) return;
-    if (this.status === 'reconnecting') {
+    if (this.status !== 'connected') {
+      if (this.peer && Date.now() < this.deadline) return;
       clearTimeout(this.retryTimer);
       this.attempts = 0;
+      this.start();
+    } else if (this.role === 'host' && !this.peer.open) {
       this.start();
     } else {
       this.tick();
@@ -340,13 +399,13 @@ class RoomConnection {
   teardown() {
     this.generation++;
     clearTimeout(this.connectTimer);
+    this.role = null;
     this.clients.forEach(({ conn }) => conn.close());
     this.clients.clear();
     if (this.hostConn) this.hostConn.close();
     this.hostConn = null;
     if (this.peer) this.peer.destroy();
     this.peer = null;
-    this.role = null;
     this.callbacks.onOnline([]);
   }
 
@@ -367,56 +426,64 @@ class RoomConnection {
   }
 }
 
-// `me` is this player's own entry ({ name, guesses }), or null before they've
-// picked a name. `extra` is a session to merge in once (from a result link).
-export const useRoomSession = (room, playerId, me, extra) => {
+export const useRoomSession = (game, playerId) => {
+  const { room } = game;
   const [session, setSession] = useState(() => {
-    let initial = room ? loadSession(room) : EMPTY_SESSION;
-    if (extra) initial = mergeSessions(initial, extra);
-    return initial;
+    const name = getSavedName() || `Guest ${playerId.slice(-4).toUpperCase()}`;
+    return loadBoard(game, playerId, name);
   });
   const [status, setStatus] = useState('connecting');
   const [online, setOnline] = useState([]);
   const sessionRef = useRef(session);
-  sessionRef.current = session;
   const connectionRef = useRef(null);
 
   const merge = useCallback((incoming) => {
-    setSession((current) => mergeSessions(current, incoming));
-  }, []);
-
-  // Fold our own latest guesses and name into the session.
-  const myGuessCount = me ? me.guesses.length : -1;
-  const myName = me ? me.name : null;
-  useEffect(() => {
-    if (!room || !me) return;
     setSession((current) => {
-      const ours = current.players[playerId];
-      if (ours && ours.name === me.name && ours.guesses.length >= me.guesses.length) {
-        return current;
-      }
-      return {
-        players: {
-          ...current.players,
-          [playerId]: {
-            name: me.name,
-            guesses: ours && ours.guesses.length > me.guesses.length ? ours.guesses : me.guesses,
-            updated: Date.now(),
-          },
-        },
-      };
+      const next = mergeRound(current, incoming);
+      // A peer may have recovered our guesses, or another tab may have
+      // renamed us. Only create an entry when arriving on a fresh board.
+      if (next.players[playerId]) return next;
+      return withPlayer(next, playerId, current.players[playerId].name);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, playerId, myGuessCount, myName]);
+  }, [playerId]);
+
+  const rename = (value) => {
+    const name = cleanName(value);
+    if (!name) return;
+    saveName(name);
+    setSession((current) => withPlayer(current, playerId, name));
+  };
+
+  const startRound = (word) => {
+    merge({ word, round: session.round + 1, startedBy: session.players[playerId].name, players: {} });
+  };
+
+  const submit = (guess) => {
+    setSession((current) => {
+      const guesses = current.players[playerId].guesses;
+      if (current.round !== session.round || current.word !== session.word
+          || guesses.length !== session.players[playerId].guesses.length
+          || guesses.length >= MAX_GUESSES || guesses.includes(current.word)) return current;
+      return withPlayer(current, playerId, current.players[playerId].name, [...guesses, guess]);
+    });
+  };
+
+  const key = boardKey(room, session);
+  const guesses = session.players[playerId].guesses;
+  useEffect(() => {
+    if (!guesses.length) return;
+    const json = JSON.stringify(guesses);
+    storage.set(`wordle-guesses-${key}`, json);
+    Cookies.set(key, json, { expires: 365, path: window.location.pathname });
+  }, [guesses, key]);
 
   useEffect(() => {
-    if (!room) return;
+    sessionRef.current = session;
     storage.set(`wordle-room-${room}`, JSON.stringify(session));
-    if (connectionRef.current) connectionRef.current.sendSession(session);
+    connectionRef.current?.sendSession(session);
   }, [room, session]);
 
   useEffect(() => {
-    if (!room) return undefined;
     const connection = new RoomConnection(room, playerId, {
       getSession: () => sessionRef.current,
       onSession: merge,
@@ -433,11 +500,13 @@ export const useRoomSession = (room, playerId, me, extra) => {
     const onLeave = () => connection.suspend();
     const onShow = (e) => e.persisted && connection.wake();
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('offline', onLeave);
     window.addEventListener('online', onVisible);
     window.addEventListener('pagehide', onLeave);
     window.addEventListener('pageshow', onShow);
     return () => {
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('offline', onLeave);
       window.removeEventListener('online', onVisible);
       window.removeEventListener('pagehide', onLeave);
       window.removeEventListener('pageshow', onShow);
@@ -446,5 +515,5 @@ export const useRoomSession = (room, playerId, me, extra) => {
     };
   }, [room, playerId, merge]);
 
-  return { session, status, online };
+  return { session, status, online, rename, submit, startRound };
 };

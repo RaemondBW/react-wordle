@@ -1,11 +1,10 @@
 import './App.css';
 import React, { useState, useEffect} from 'react';
-import Cookies from 'js-cookie';
 import wordleAnswers from './wordleAnswers.json';
 import { scoreGuess } from './scoring';
 import { SessionModal, NamePrompt, playerOutcome, playerColor, playerInitial, markerRow } from './SessionPanel';
 import {
-  useRoomSession, newRoomId, isValidRoomId, getPlayerId, getSavedName, saveName, cleanName,
+  useRoomSession, newRoomId, isValidRoomId, getPlayerId, isWord, isRound,
   encodeResult, decodeResult,
 } from './session';
 
@@ -19,9 +18,10 @@ const revealDuration = flipStagger * (wordLength - 1) + flipDuration;
 
 const wordleAnswerSet = new Set(wordleAnswers);
 
-// The query string is base64 of "word=...&room=...&r=..." so the answer isn't readable at a glance.
-const gameUrl = (word, extra = {}) => {
-  const params = new URLSearchParams({ word: word.toLowerCase(), ...extra });
+// The query string is base64 of "word=...&room=...&round=...&r=..." so the answer isn't readable at a glance.
+const gameUrl = (word, room, round, result) => {
+  const params = new URLSearchParams({ word, room, round });
+  if (result) params.set('r', result);
   return window.location.origin + window.location.pathname + `?${btoa(params.toString())}`;
 };
 
@@ -33,10 +33,14 @@ const parseUrlArgs = () => {
   }
 };
 
-const urlArgs = parseUrlArgs();
-const room = isValidRoomId(urlArgs.room) && urlArgs.word ? urlArgs.room : null;
-const sharedResult = room && urlArgs.r ? decodeResult(urlArgs.r) : null;
-const playerId = getPlayerId();
+const readGame = () => {
+  const args = parseUrlArgs();
+  const word = args.word?.toLowerCase();
+  if (!isWord(word)) return null;
+  const room = isValidRoomId(args.room) ? args.room : newRoomId();
+  const round = isRound(Number(args.round)) ? Number(args.round) : 0;
+  return { word, room, round, result: args.r ? decodeResult(args.r) : null };
+};
 
 const emojiGrid = (guesses, word) => guesses
   .map((guess) => scoreGuess(guess, word).map((c) => ({ green: '🟩', yellow: '🟨', gray: '⬜' })[c]).join(''))
@@ -59,53 +63,6 @@ const shareLink = async (text, url) => {
     window.prompt('Copy this link:', url);
     return '';
   }
-};
-
-// Submitted guesses are kept in localStorage and a year-long cookie. (They used
-// to live in a session cookie only, which iOS Safari drops when a tab closes.)
-const guessesKey = (word) => `wordle-guesses-${word}`;
-
-const submittedOnly = (list) => {
-  const out = [];
-  if (Array.isArray(list)) {
-    for (const guess of list) {
-      if (typeof guess !== 'string' || !/^[a-z]{5}$/.test(guess) || out.length >= numberOfGuesses) break;
-      out.push(guess);
-    }
-  }
-  return out;
-};
-
-const parseJson = (text) => {
-  try {
-    return JSON.parse(text);
-  } catch (e) {
-    return null;
-  }
-};
-
-const saveGuesses = (word, guesses) => {
-  const json = JSON.stringify(guesses);
-  Cookies.set(word, json, { expires: 365 });
-  try {
-    window.localStorage.setItem(guessesKey(word), json);
-  } catch (e) {
-    // Storage unavailable: the cookie still has it.
-  }
-};
-
-// The longest of everything we have on this device, including our own entry in
-// the room's shared copy.
-const loadGuesses = (word, roomGuesses) => {
-  let stored = null;
-  try {
-    stored = window.localStorage.getItem(guessesKey(word));
-  } catch (e) {
-    stored = null;
-  }
-  return [parseJson(Cookies.get(word)), parseJson(stored), roomGuesses]
-    .map(submittedOnly)
-    .reduce((best, candidate) => (candidate.length > best.length ? candidate : best), []);
 };
 
 const getKeyboardLetterColors = (guesses, answer) => {
@@ -138,7 +95,7 @@ const WordleBoard = ({word, previousGuesses, guessIndex, invalidGuess, revealing
   }
 
   return (
-    <div className="gameboard">
+    <div className="gameboard" role="group" aria-label="Game board">
       {previousGuesses.map((guess, word_index) => (
         <div key={word_index} className={`gameboard-row ${(invalidGuess && guessIndex === word_index) ? "shake" : ""}`}>
           <div className="row-tiles">
@@ -203,19 +160,58 @@ const Keyboard = ({ handleKeyPress, letterColors}) => {
   );
 };
 
-const WordleGame = () => {
-  const [word, setWord] = useState('');
-  const [previousGuesses, setPreviousGuesses] = useState(Array(numberOfGuesses).fill(''));
-  const [guessIndex, setGuessIndex] = useState(0);
-  const [scrabbleDictionary, setScrabbleDictionary] = useState(new Set());
-  const [invalidGuess, setInvalidGuess] = useState(false);
+const WordPicker = ({ onStart, onCancel, isValidWord, group }) => {
   const [requestedWord, setRequestedWord] = useState('');
-  const [invalidRequestedWord, setInvalidRequestedWord] = useState(false);
-  // Index of the row whose letters are currently flipping over, or null.
+  const [invalid, setInvalid] = useState(false);
+  const create = (event) => {
+    event.preventDefault();
+    const word = requestedWord.trim().toLowerCase();
+    if (isWord(word) && isValidWord(word)) onStart(word);
+    else setInvalid(true);
+  };
+  const random = () => onStart(wordleAnswers[Math.floor(Math.random() * wordleAnswers.length)]);
+
+  return (
+    <form onSubmit={create} className="word-picker">
+      <div className="wordPickerText">
+        <label htmlFor="word"><b>Pick a 5 letter word for people to guess</b></label>
+      </div>
+      {group && <p className="round-note">Starting a game moves everyone here to a new board, even if they’re still playing.</p>}
+      <input id="word" className={`wordInput ${invalid ? 'shake' : ''}`} value={requestedWord}
+        autoComplete="off" onChange={(event) => {
+          setRequestedWord(event.target.value);
+          setInvalid(false);
+        }} />
+      <div className="button">
+        <button className="button-text" type="submit"><b>Make Game!</b></button>
+      </div>
+      <div className="button">
+        <button className="button-text" type="button" onClick={random}><b>Pick a random word</b></button>
+      </div>
+      {onCancel && <button type="button" className="cancel-round" onClick={onCancel}>Cancel</button>}
+    </form>
+  );
+};
+
+const WordleGame = ({ room, playerId, session, status, online,
+  rename, submit, startRound, isValidWord, notice }) => {
+  const { word, round } = session;
+  const { name, guesses: submittedGuesses } = session.players[playerId];
+  const guessIndex = submittedGuesses.length;
+  const [draft, setDraft] = useState('');
+  const previousGuesses = Array.from({ length: numberOfGuesses }, (_, i) =>
+    submittedGuesses[i] ?? (i === guessIndex ? draft : ''));
+  const [invalidGuess, setInvalidGuess] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [revealingRow, setRevealingRow] = useState(null);
-  const [playerName, setPlayerName] = useState(getSavedName);
-  const [namePromptOpen, setNamePromptOpen] = useState(room !== null && !getSavedName());
+  const [namePromptOpen, setNamePromptOpen] = useState(false);
   const [playersOpen, setPlayersOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState(notice);
+  useEffect(() => {
+    if (!announcement) return;
+    const timer = setTimeout(() => setAnnouncement(''), 3500);
+    return () => clearTimeout(timer);
+  }, [announcement]);
 
   // Drop focus from whatever opened the modal, or typing on a real keyboard
   // would be ignored (and Enter would just reopen it).
@@ -225,22 +221,10 @@ const WordleGame = () => {
   };
 
   const isRevealing = revealingRow !== null;
-  const gameOver = guessIndex >= numberOfGuesses || previousGuesses.slice(0, guessIndex).includes(word);
-
-  const submittedGuesses = previousGuesses.slice(0, guessIndex);
-  const me = room && playerName && word ? { name: playerName, guesses: submittedGuesses } : null;
-  const { session, status, online } = useRoomSession(room, playerId, me, sharedResult);
-
-  const handleNameSubmit = (name) => {
-    const clean = cleanName(name);
-    const firstTime = !playerName;
-    saveName(clean);
-    setPlayerName(clean);
+  const gameOver = guessIndex >= numberOfGuesses || submittedGuesses.includes(word);
+  const handleNameSubmit = (value) => {
+    rename(value);
     setNamePromptOpen(false);
-    // Whoever starts a room lands on the invite options; people joining go straight to the game.
-    if (firstTime && Object.keys(session.players).every((id) => id === playerId)) {
-      setPlayersOpen(true);
-    }
   };
 
   // Everyone else's position, grouped by the board row it belongs on.
@@ -258,101 +242,48 @@ const WordleGame = () => {
     });
   });
 
-  const handleInvite = () => shareLink('Play this Wordle with me', gameUrl(word, { room }));
+  const handleInvite = () => shareLink('Play this Wordle with me', gameUrl(word, room, round));
 
   const handleShareResult = () => {
     const mine = session.players[playerId];
     if (!mine) return Promise.resolve('');
     const outcome = playerOutcome(mine, word);
     const text = `Wordle Pick ${outcome.solved ? outcome.score : 'X'}/${numberOfGuesses}\n${emojiGrid(mine.guesses, word)}`;
-    return shareLink(text, gameUrl(word, { room, r: encodeResult(playerId, mine) }));
+    return shareLink(text, gameUrl(word, room, round, encodeResult(playerId, mine)));
   };
 
-  const handlePlayWithFriends = () => {
-    window.location.href = gameUrl(word, { room: newRoomId() });
-  };
-
-  // The keyboard and the new game button only catch up once the flip has finished.
+  // Wait until the flip finishes before updating the keyboard.
   const keyboardLetterColors = getKeyboardLetterColors(
     previousGuesses.slice(0, isRevealing ? revealingRow : guessIndex),
     word
   );
 
-  // The Scrabble dictionary is missing a couple of the official Wordle answers.
-  const isValidWord = (candidate) => (
-    scrabbleDictionary.has(candidate.toUpperCase()) || wordleAnswerSet.has(candidate.toLowerCase())
-  );
-
   const handleKeyPress = (letter) => {
-    if (gameOver || isRevealing || namePromptOpen || playersOpen) {
-      return;
-    }
-    const newGuesses = [...previousGuesses];
+    if (gameOver || isRevealing || namePromptOpen || playersOpen || picking) return;
     setInvalidGuess(false);
     if (letter === '⌫') {
-      if (newGuesses[guessIndex].length > 0) {
-        newGuesses[guessIndex] = newGuesses[guessIndex].slice(0, -1);
-      }
+      setDraft(draft.slice(0, -1));
     } else if (letter === 'ENTER') {
-      if (newGuesses[guessIndex].length === wordLength && isValidWord(newGuesses[guessIndex])) {
+      if (draft.length === wordLength && isValidWord(draft)) {
         setRevealingRow(guessIndex);
-        setGuessIndex(guessIndex + 1);
-        saveGuesses(word, newGuesses);
+        submit(draft);
+        setDraft('');
       } else {
         setInvalidGuess(true);
       }
-    } else if (newGuesses[guessIndex].length < wordLength) {
-      newGuesses[guessIndex] = newGuesses[guessIndex].concat(letter);
+    } else if (draft.length < wordLength) {
+      setDraft(draft + letter);
     }
-
-    setPreviousGuesses(newGuesses);
   };
-
-  const handleWordCreation = (requestedWord) => {
-    if (isValidWord(requestedWord)) {
-      window.location.href = gameUrl(requestedWord);
-    } else {
-      setInvalidRequestedWord(true);
-    }
-  }
-
-  const handleRandomWord = () => {
-    window.location.href = gameUrl(wordleAnswers[Math.floor(Math.random() * wordleAnswers.length)]);
-  }
-
-  useEffect(() => {
-    document.title = 'Wordle Pick';
-
-    const args = urlArgs;
-    // A result link has done its job once merged; keep the plain room link.
-    if (args.r && room) {
-      window.history.replaceState(null, '', gameUrl(args.word, { room }));
-    }
-    if ('word' in args) {
-      setWord(args['word']);
-      const mine = session.players[playerId];
-      const submitted = loadGuesses(args['word'], mine ? mine.guesses : null);
-      if (submitted.length > 0) {
-        const restored = [...submitted, ...Array(numberOfGuesses - submitted.length).fill('')];
-        setPreviousGuesses(restored);
-        setGuessIndex(submitted.length);
-        saveGuesses(args['word'], restored);
-      }
-    }
-
-    fetch(window.location.origin + window.location.pathname + 'dictionary.json')
-    .then(response => response.json())
-    .then(data => {
-      setScrabbleDictionary(new Set(data.dictionary[wordLength-1]));
-    });
-    // Runs once on load; the room session it reads is already loaded from storage.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // Re-subscribed on every render so the handler always sees the current game state.
   useEffect(() => {
     function handleKeyDown(e) {
-      if (word.length === 0 || e.metaKey || e.ctrlKey || e.altKey) {
+      if (picking) {
+        if (e.key === 'Escape') setPicking(false);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) {
         return;
       }
       if (e.target instanceof Element && e.target.closest('input, textarea')) {
@@ -379,7 +310,6 @@ const WordleGame = () => {
 
     document.addEventListener('keydown', handleKeyDown);
 
-    // Don't forget to clean up
     return function cleanup() {
       document.removeEventListener('keydown', handleKeyDown);
     }
@@ -394,77 +324,97 @@ const WordleGame = () => {
   }, [revealingRow]);
 
   return (
-    <div className="App">
-      { word.length !== 0 &&
-        <div className="game">
-          <WordleBoard word={word} previousGuesses={previousGuesses} guessIndex={guessIndex} invalidGuess={invalidGuess} revealingRow={revealingRow}
-            markers={room ? rowMarkers : []} onMarkerClick={() => setPlayersOpen(true)}/>
-          <Keyboard handleKeyPress={handleKeyPress} letterColors={keyboardLetterColors}/>
-          { room && playersOpen &&
-            <SessionModal
-              onClose={closePlayers}
-              session={session}
-              status={status}
-              online={online}
-              playerId={playerId}
-              word={word}
-              iAmDone={gameOver && !isRevealing}
-              onInvite={handleInvite}
-              onShareResult={handleShareResult}
-              onRename={() => setNamePromptOpen(true)}
-            />
-          }
-          <div className="button new-game">
-            <button className={`button-text new-game-button ${gameOver && !isRevealing ? 'game-over' : ''}`} onClick={() => {
-              window.location.href = window.location.origin + window.location.pathname;
-            }}><b>Make a new game!</b></button>
-            { !room &&
-              <button className="button-text new-game-button friends-button" onClick={handlePlayWithFriends}>
-                <b>Play with friends</b>
-              </button>
-            }
-            { room &&
-              <button className="button-text new-game-button friends-button players-button" onClick={() => setPlayersOpen(true)}>
-                <span className={`dot ${status === 'connected' ? 'online' : 'waiting'}`} />
-                <b>Players · {Math.max(Object.keys(session.players).length, 1)}</b>
-              </button>
-            }
-          </div>
-          { room && namePromptOpen &&
-            <NamePrompt
-              initialName={playerName}
-              onSubmit={handleNameSubmit}
-              onCancel={playerName ? () => setNamePromptOpen(false) : null}
-            />
-          }
-        </div>
+    <div className="game">
+      {announcement && <div className="round-notice" role="status">{announcement}</div>}
+      <WordleBoard word={word} previousGuesses={previousGuesses} guessIndex={guessIndex}
+        invalidGuess={invalidGuess} revealingRow={revealingRow}
+        markers={rowMarkers} onMarkerClick={() => setPlayersOpen(true)}/>
+      <Keyboard handleKeyPress={handleKeyPress} letterColors={keyboardLetterColors}/>
+      {playersOpen &&
+        <SessionModal
+          onClose={closePlayers}
+          session={session}
+          status={status}
+          online={online}
+          playerId={playerId}
+          word={word}
+          iAmDone={gameOver && !isRevealing}
+          onInvite={handleInvite}
+          onShareResult={handleShareResult}
+          onRename={() => setNamePromptOpen(true)}
+        />
       }
-
-      { word.length === 0 &&
-        <div>
-          <div className="wordPickerText">
-            <b>Pick a 5 letter word for people to guess</b>
-          </div>
-          <input className={`wordInput ${invalidRequestedWord? 'shake': ''}`} onChange={evt => {
-            setRequestedWord(evt.target.value);
-            setInvalidRequestedWord(false);
-          }}>
-          </input>
-          <div className="button">
-            <button className="button-text" onClick={() => handleWordCreation(requestedWord)}><b>Make Game!</b></button>
-          </div>
-          <div className="button">
-            <button className="button-text" onClick={handleRandomWord}><b>Pick a random word</b></button>
+      <div className="button new-game">
+        <button className={`button-text new-game-button ${gameOver && !isRevealing ? 'game-over' : ''}`}
+          onClick={() => setPicking(true)}><b>Make a new game!</b></button>
+        <button className="button-text new-game-button friends-button players-button" onClick={() => setPlayersOpen(true)}>
+          <span className={`dot ${status === 'connected' ? 'online' : 'waiting'}`} />
+          <b>Players · {Object.keys(session.players).length}</b>
+        </button>
+      </div>
+      {namePromptOpen &&
+        <NamePrompt initialName={name} onSubmit={handleNameSubmit} onCancel={() => setNamePromptOpen(false)} />
+      }
+      {picking &&
+        <div className="modal-backdrop">
+          <div className="modal-sheet" role="dialog" aria-modal="true" aria-label="New game">
+            <WordPicker isValidWord={isValidWord} onStart={startRound} onCancel={() => setPicking(false)}
+              group={Object.keys(session.players).length > 1 || online.length > 1} />
           </div>
         </div>
       }
     </div>
-  )
-}
+  );
+};
+
+const Room = ({ game, isValidWord }) => {
+  const [playerId] = useState(getPlayerId);
+  const state = useRoomSession(game, playerId);
+  const { word, round, startedBy } = state.session;
+  const { room } = game;
+
+  useEffect(() => {
+    // Keep the address bar ready to copy, without result data or past rounds.
+    window.history.replaceState(null, '', gameUrl(word, room, round));
+  }, [word, room, round]);
+
+  // Remount just the board. Drafts, animations and dialogs belong to one
+  // round, while the room and its live connections span the whole match.
+  const notice = round > game.round && startedBy ? `${startedBy} started a new game` : '';
+  return <WordleGame key={`${round}-${word}`} {...state} room={room}
+    playerId={playerId} isValidWord={isValidWord} notice={notice} />;
+};
 
 function App() {
+  const [game, setGame] = useState(readGame);
+  const [dictionary, setDictionary] = useState(() => new Set());
+  useEffect(() => {
+    document.title = 'Wordle Pick';
+    fetch(new URL('dictionary.json', window.location.href))
+      .then(response => response.json())
+      .then(data => setDictionary(new Set(data.dictionary[wordLength - 1])))
+      .catch(() => {}); // The bundled answer list still works offline.
+  }, []);
+
+  const isValidWord = (word) => dictionary.has(word.toUpperCase()) || wordleAnswerSet.has(word);
+  const createGame = (word) => {
+    const room = newRoomId();
+    window.history.pushState(null, '', gameUrl(word, room, 1));
+    setGame({ word, room, round: 1 });
+  };
+
+  useEffect(() => {
+    const onNavigate = () => setGame(readGame());
+    window.addEventListener('popstate', onNavigate);
+    return () => window.removeEventListener('popstate', onNavigate);
+  }, []);
+
   return (
-    <WordleGame />
+    <div className="App">
+      {game
+        ? <Room key={game.room} game={game} isValidWord={isValidWord} />
+        : <WordPicker isValidWord={isValidWord} onStart={createGame} />}
+    </div>
   );
 }
 

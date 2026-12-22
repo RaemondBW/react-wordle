@@ -135,7 +135,7 @@ export const NamePrompt = ({ initialName, onSubmit, onCancel }) => {
         <input autoFocus maxLength={20} value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
         <div className="session-actions">
           {onCancel && <button type="button" className="session-button secondary" onClick={onCancel}>Cancel</button>}
-          <button type="submit" className="session-button" disabled={!name.trim()}>Join game</button>
+          <button type="submit" className="session-button" disabled={!name.trim()}>Save name</button>
         </div>
       </form>
     </div>
