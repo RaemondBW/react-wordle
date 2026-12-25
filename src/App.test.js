@@ -241,6 +241,96 @@ test('timeouts retry both kinds of broker handshake, and a late open cannot revi
   expect(Peer).toHaveBeenCalledTimes(3);
 });
 
+test('a missed online event recovers on the board without a tab switch or losing a draft', () => {
+  jest.useFakeTimers();
+  goTo({ room, word: 'crane', round: 1 });
+  render(<App />);
+  const receive = connectFriend();
+  receive(current);
+  click('C');
+  const address = window.location.href;
+  fireEvent(window, new Event('offline'));
+  expect(Peer.mock.results[0].value.destroy).toHaveBeenCalled();
+  act(() => jest.advanceTimersByTime(4000));
+  expect(Peer).toHaveBeenCalledTimes(2);
+  expect(Peer).toHaveBeenLastCalledWith('raemond-wordle-' + room, expect.anything());
+  act(() => Peer.mock.results[1].value.emit('open'));
+  expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+  expect(board()).toHaveTextContent('SLATEC');
+  expect(window.location.href).toBe(address);
+});
+
+test('a stalled join can be retried from the board or Players without leaving the session', () => {
+  jest.useFakeTimers();
+  goTo({ room, word: 'crane', round: 1 });
+  render(<App />);
+  click('S');
+  const first = Peer.mock.results[0].value;
+  expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+  act(() => jest.advanceTimersByTime(4000));
+  click('Reconnect');
+  expect(first.destroy).toHaveBeenCalled();
+  const second = Peer.mock.results[1].value;
+  act(() => second.emit('error', { type: 'network' }));
+  click('Players · 1');
+  expect(screen.getByText('Reconnecting…')).toBeInTheDocument();
+  click('Reconnect');
+  const third = Peer.mock.results[2].value;
+  act(() => {
+    first.emit('open');
+    third.open = true;
+    third.emit('open');
+    jest.advanceTimersByTime(15000);
+  });
+  expect(Peer).toHaveBeenCalledTimes(3);
+  expect(screen.getByText(/Connected · waiting/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+  click('Close');
+  expect(board()).toHaveTextContent(/^S$/);
+});
+
+test('offline and suspended tabs wait for the network and page respectively', () => {
+  jest.useFakeTimers();
+  const callbacks = { onOnline: jest.fn(), onStatus: jest.fn() };
+  const connection = new RoomConnection(room, playerId, callbacks);
+  const online = jest.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+  try {
+    connection.start();
+    connection.offline();
+    jest.advanceTimersByTime(16000);
+    expect(Peer).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(true);
+    jest.advanceTimersByTime(4000);
+    expect(Peer).toHaveBeenCalledTimes(2);
+    connection.suspend();
+    jest.advanceTimersByTime(16000);
+    expect(Peer).toHaveBeenCalledTimes(2);
+    connection.wake();
+    connection.wake();
+    expect(Peer).toHaveBeenCalledTimes(3);
+  } finally {
+    connection.stop();
+    online.mockRestore();
+  }
+});
+
+test('a silent host disconnect is caught without a focus event', () => {
+  jest.useFakeTimers();
+  const callbacks = { onOnline: jest.fn(), onStatus: jest.fn() };
+  const connection = new RoomConnection(room, playerId, callbacks);
+  connection.start();
+  const peer = Peer.mock.results[0].value;
+  peer.open = true;
+  peer.emit('open');
+  peer.open = false;
+  jest.advanceTimersByTime(4000);
+  expect(peer.destroy).toHaveBeenCalled();
+  expect(callbacks.onStatus).toHaveBeenLastCalledWith('reconnecting');
+  jest.advanceTimersByTime(2000);
+  expect(Peer).toHaveBeenCalledTimes(2);
+  connection.stop();
+});
+
 test('the home screen explains the game and helps correct invalid words', () => {
   render(<App />);
   expect(screen.getByRole('heading', { name: 'Wordle with Friends' })).toBeInTheDocument();

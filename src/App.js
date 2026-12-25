@@ -67,7 +67,7 @@ const shareLink = async (url, resultText) => {
   }
 };
 
-const InviteFriends = ({ onInvite, announcement }) => {
+const InviteFriends = ({ onInvite, announcement, onReconnect }) => {
   const [feedback, setFeedback] = useState('');
   useEffect(() => {
     if (!feedback) return;
@@ -92,7 +92,11 @@ const InviteFriends = ({ onInvite, announcement }) => {
           </svg>
           <span aria-live="polite">{feedback || 'Invite friends'}</span>
         </button>
-        <div className="invite-hint" role="status">{announcement || 'One link for every round'}</div>
+        <div className="invite-hint" role="status">
+          {onReconnect
+            ? <button type="button" className="reconnect" onClick={onReconnect}>Reconnect</button>
+            : announcement || 'One link for every round'}
+        </div>
       </div>
     </div>
   );
@@ -193,7 +197,7 @@ const Keyboard = ({ handleKeyPress, letterColors}) => {
   );
 };
 
-const WordleGame = ({ sessionUrl, playerId, session, status, online,
+const WordleGame = ({ sessionUrl, playerId, session, status, online, reconnect,
   rename, submit, startRound, isValidWord, notice, draft, setDraft, roundNumber, nextRound, joinNext }) => {
   const { word } = session;
   const { name, guesses: submittedGuesses } = session.players[playerId];
@@ -206,6 +210,25 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
   const [revealingRow, setRevealingRow] = useState(null);
   const [namePromptOpen, setNamePromptOpen] = useState(false);
   const [panel, setPanel] = useState(null);
+  // Keep the usual invite hint during a short handshake. A longer wait
+  // offers the same retry as Players, without navigating away from a guess.
+  const [showRetry, setShowRetry] = useState(false);
+  const connected = status === 'connected';
+  useEffect(() => {
+    if (connected) {
+      setShowRetry(false);
+      return;
+    }
+    if (showRetry) return;
+    const timer = setTimeout(() => setShowRetry(true), 4000);
+    return () => clearTimeout(timer);
+  }, [connected, showRetry]);
+
+  const retry = () => {
+    setShowRetry(false);
+    reconnect();
+  };
+
   const [announcement, setAnnouncement] = useState(notice);
   useEffect(() => {
     if (!announcement) return;
@@ -332,7 +355,7 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
     <div className="game">
       <header className="game-header">
         <GameTitle />
-        <InviteFriends onInvite={handleInvite}
+        <InviteFriends onInvite={handleInvite} onReconnect={showRetry && !connected && !panel ? retry : null}
           announcement={nextRound ? `Round ${roundNumber} · Round ${nextRound} ready` : announcement} />
       </header>
       <WordleBoard word={word} previousGuesses={previousGuesses} guessIndex={guessIndex}
@@ -355,6 +378,7 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
           onClose={closePanel}
           session={session}
           status={status}
+          onReconnect={retry}
           online={online}
           playerId={playerId}
           iAmDone={finished}

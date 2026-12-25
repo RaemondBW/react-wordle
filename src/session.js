@@ -247,9 +247,10 @@ export class RoomConnection {
     this.hostConn = null;
     this.clients = new Map(); // conn.peer -> { conn, playerId, lastSeen }
     this.hostLastSeen = 0;
-    this.retryTimer = null;
-    this.connectTimer = null;
+    this.timer = null;
+    this.deadline = Infinity;
     this.attempts = 0;
+    this.suspended = false;
     this.status = 'connecting';
     this.heartbeat = setInterval(() => this.tick(), HEARTBEAT_MS);
   }
@@ -259,27 +260,34 @@ export class RoomConnection {
     this.callbacks.onStatus(status);
   }
 
-  // Bound both the broker handshake and the WebRTC connection. A stalled
-  // socket may never emit open, error or close after a network change.
-  watchConnection() {
-    clearTimeout(this.connectTimer);
-    this.deadline = Date.now() + CONNECT_TIMEOUT_MS;
-    this.connectTimer = setTimeout(() => this.retry(), CONNECT_TIMEOUT_MS);
+  // Only one handshake timeout or retry may be pending at a time. The
+  // heartbeat also checks the deadline in case a browser delays the timer.
+  schedule(delay = CONNECT_TIMEOUT_MS) {
+    clearTimeout(this.timer);
+    this.deadline = Date.now() + delay;
+    this.timer = setTimeout(() => this.onDeadline(), delay);
+  }
+
+  onDeadline() {
+    // A pending peer timed out. Without one, the retry delay has elapsed.
+    if (this.peer) this.retry();
+    else this.start();
   }
 
   start() {
+    if (this.stopped) return;
     this.teardown();
     const generation = this.generation;
     const current = () => generation === this.generation && !this.stopped;
     if (!this.attempts) this.setStatus('connecting');
-    this.watchConnection();
+    this.schedule();
 
     // Try to be the hub first; if someone already is, join them instead.
     const peer = new Peer(PEER_PREFIX + this.room, { debug: 0 });
     this.peer = peer;
     peer.on('open', () => {
       if (!current()) return;
-      clearTimeout(this.connectTimer);
+      clearTimeout(this.timer);
       this.role = 'host';
       this.attempts = 0;
       this.setStatus('connected');
@@ -308,18 +316,20 @@ export class RoomConnection {
 
   joinHost(generation) {
     const current = () => generation === this.generation && !this.stopped;
-    this.watchConnection();
+    this.schedule();
     const peer = new Peer(PEER_PREFIX + 'client-' + randomId(16), { debug: 0 });
     this.peer = peer;
     this.role = 'client';
     peer.on('open', () => {
       if (!current()) return;
+      this.schedule();
       const conn = peer.connect(PEER_PREFIX + this.room, { reliable: true });
-      if (!current() || !conn) return;
+      if (!current()) return;
+      if (!conn) return this.retry(true);
       this.hostConn = conn;
       conn.on('open', () => {
         if (!current()) return;
-        clearTimeout(this.connectTimer);
+        clearTimeout(this.timer);
         this.attempts = 0;
         this.hostLastSeen = Date.now();
         this.setStatus('connected');
@@ -407,24 +417,32 @@ export class RoomConnection {
   }
 
   tick() {
-    if (this.stopped || this.status !== 'connected') return;
+    if (this.stopped || this.suspended) return;
     const now = Date.now();
+    // An online event isn't guaranteed after a brief network change.
+    if (this.status === 'offline') {
+      if (navigator.onLine !== false) this.reconnect();
+      return;
+    }
+    if (this.status !== 'connected') {
+      if (now >= this.deadline) this.onDeadline();
+      return;
+    }
     if (this.role === 'host') {
+      if (!this.peer.open || this.peer.disconnected) return this.retry(true);
       this.clients.forEach((client, key) => {
-        if (now - client.lastSeen > STALE_MS) {
+        if (!client.conn.open || now - client.lastSeen > STALE_MS) {
           client.conn.close();
           this.clients.delete(key);
           this.publishOnline();
-        } else if (client.conn.open) {
+        } else {
           client.conn.send({ t: 'ping' });
         }
       });
-    } else if (this.hostConn) {
-      if (now - this.hostLastSeen > STALE_MS) {
-        this.retry(true);
-      } else if (this.hostConn.open) {
-        this.hostConn.send({ t: 'ping' });
-      }
+    } else if (!this.hostConn?.open || now - this.hostLastSeen > STALE_MS) {
+      this.retry(true);
+    } else {
+      this.hostConn.send({ t: 'ping' });
     }
   }
 
@@ -435,30 +453,37 @@ export class RoomConnection {
     this.setStatus('reconnecting');
     const base = quick && this.attempts === 0 ? 300 : Math.min(1000 * 2 ** this.attempts, 5000);
     this.attempts++;
-    clearTimeout(this.retryTimer);
-    this.retryTimer = setTimeout(() => this.start(), base + Math.random() * 1500);
+    this.schedule(base + Math.random() * 1500);
   }
 
-  // Coming back to the tab: phones often drop connections in the background.
+  // Losing the network is different from leaving the page. Keep checking
+  // for connectivity even if the tab stays in the foreground the whole time.
+  offline() {
+    if (this.stopped || this.suspended) return;
+    this.teardown();
+    this.setStatus('offline');
+  }
+
+  reconnect() {
+    if (this.stopped || this.status === 'connected') return;
+    this.suspended = false;
+    this.attempts = 0;
+    this.start();
+  }
+
   wake() {
     if (this.stopped) return;
-    if (this.status !== 'connected') {
-      if (this.peer && Date.now() < this.deadline) return;
-      clearTimeout(this.retryTimer);
-      this.attempts = 0;
-      this.start();
-    } else if (this.role === 'host' && !this.peer.open) {
-      this.start();
-    } else {
-      this.tick();
-    }
+    if (this.status === 'connected') return this.tick();
+    if (this.peer && Date.now() < this.deadline) return;
+    this.reconnect();
   }
 
   // Bumping the generation first means events fired by the peers we're about
   // to destroy are ignored instead of triggering another retry.
   teardown() {
     this.generation++;
-    clearTimeout(this.connectTimer);
+    clearTimeout(this.timer);
+    this.deadline = Infinity;
     this.role = null;
     this.clients.forEach(({ conn }) => conn.close());
     this.clients.clear();
@@ -473,7 +498,7 @@ export class RoomConnection {
   // room id so someone else can take over. wake() picks it back up.
   suspend() {
     if (this.stopped) return;
-    clearTimeout(this.retryTimer);
+    this.suspended = true;
     this.teardown();
     this.setStatus('reconnecting');
   }
@@ -481,7 +506,6 @@ export class RoomConnection {
   stop() {
     this.stopped = true;
     clearInterval(this.heartbeat);
-    clearTimeout(this.retryTimer);
     this.teardown();
   }
 }
@@ -600,18 +624,20 @@ export const useRoomSession = (game, playerId, initialName) => {
     };
     // Release the room id straight away so someone else can take over.
     const onLeave = () => connection.suspend();
-    const onShow = (e) => e.persisted && connection.wake();
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('offline', onLeave);
-    window.addEventListener('online', onVisible);
-    window.addEventListener('pagehide', onLeave);
-    window.addEventListener('pageshow', onShow);
+    const onOffline = () => connection.offline();
+    const events = [
+      [document, 'visibilitychange', onVisible],
+      [document, 'freeze', onLeave],
+      [document, 'resume', onVisible],
+      [window, 'focus', onVisible],
+      [window, 'offline', onOffline],
+      [window, 'online', onVisible],
+      [window, 'pagehide', onLeave],
+      [window, 'pageshow', onVisible],
+    ];
+    events.forEach(([target, type, handler]) => target.addEventListener(type, handler));
     return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('offline', onLeave);
-      window.removeEventListener('online', onVisible);
-      window.removeEventListener('pagehide', onLeave);
-      window.removeEventListener('pageshow', onShow);
+      events.forEach(([target, type, handler]) => target.removeEventListener(type, handler));
       connection.stop();
       connectionRef.current = null;
     };
@@ -630,6 +656,7 @@ export const useRoomSession = (game, playerId, initialName) => {
   const offset = (history[history.length - 1] || session).round === 0 ? 1 : 0;
   return {
     session: visible, status, online, rename, submit, startRound, draft, setDraft,
+    reconnect: () => connectionRef.current?.reconnect(),
     roundNumber: board.round + offset, nextRound: next ? next.round + offset : null, joinNext,
   };
 };

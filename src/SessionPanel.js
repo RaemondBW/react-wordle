@@ -31,6 +31,7 @@ const statusText = (status, onlineCount) => {
   if (status === 'connected') {
     return onlineCount > 1 ? `Connected · ${onlineCount} here now` : 'Connected · waiting for friends';
   }
+  if (status === 'offline') return 'Offline';
   if (status === 'reconnecting') return 'Reconnecting…';
   return 'Connecting…';
 };
@@ -101,7 +102,7 @@ export const HistoryModal = ({ history, playerId, onClose }) => {
   );
 };
 
-const SessionPanel = ({ session, status, online, playerId, iAmDone, onInvite, onShareResult, onRename }) => {
+const SessionPanel = ({ session, status, onReconnect, online, playerId, iAmDone, onInvite, onShareResult, onRename }) => {
   const [flash, setFlash] = useState('');
 
   const run = async (action) => {
@@ -118,6 +119,8 @@ const SessionPanel = ({ session, status, online, playerId, iAmDone, onInvite, on
         <b>Playing with friends</b>
         <span className={`session-status ${status}`}>
           <span className="dot" />{statusText(status, online.length)}
+          {status !== 'connected' &&
+            <button type="button" className="reconnect" onClick={onReconnect}>Reconnect</button>}
         </span>
       </div>
 

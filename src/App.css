@@ -303,6 +303,18 @@
   background-color: #538d4e;
 }
 
+.reconnect {
+  cursor: pointer;
+  border: none;
+  background: none;
+  font: 900 14px Nunito, system-ui, sans-serif;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  color: #146540;
+  padding: 3px 8px;
+}
+
+.session-status.offline .dot,
 .session-status.reconnecting .dot,
 .session-status.connecting .dot {
   background-color: #b59f3b;
