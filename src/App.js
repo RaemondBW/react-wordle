@@ -4,14 +4,13 @@ import WordPicker, { GameTitle, randomAnswer } from './WordPicker';
 import React, { useState, useEffect} from 'react';
 import wordleAnswers from './wordleAnswers.json';
 import { scoreGuess } from './scoring';
-import { SessionModal, HistoryModal, NamePrompt, playerOutcome, playerColor, playerInitial, markerRow } from './SessionPanel';
+import { SessionModal, HistoryModal, NamePrompt, playerColor, playerInitial, markerRow } from './SessionPanel';
 import {
   useRoomSession, newRoomId, isValidRoomId, getPlayerId, isWord, isRound,
-  encodeResult, decodeResult, getSavedName, saveName,
+  encodeResult, decodeResult, getSavedName, saveName, playerOutcome, MAX_GUESSES as numberOfGuesses,
 } from './session';
 
 const wordLength = 5;
-const numberOfGuesses = 6;
 
 // Timing of the tile flip when a guess is entered (matches the NYT game).
 const flipDuration = 500;
@@ -195,15 +194,15 @@ const Keyboard = ({ handleKeyPress, letterColors}) => {
 };
 
 const WordleGame = ({ sessionUrl, playerId, session, status, online,
-  rename, submit, startRound, isValidWord, notice }) => {
+  rename, submit, startRound, isValidWord, notice, draft, setDraft, roundNumber, nextRound, joinNext }) => {
   const { word } = session;
   const { name, guesses: submittedGuesses } = session.players[playerId];
   const guessIndex = submittedGuesses.length;
-  const [draft, setDraft] = useState('');
   const previousGuesses = Array.from({ length: numberOfGuesses }, (_, i) =>
     submittedGuesses[i] ?? (i === guessIndex ? draft : ''));
   const [invalidGuess, setInvalidGuess] = useState(false);
-  const [picking, setPicking] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const picking = pickerOpen && !nextRound;
   const [revealingRow, setRevealingRow] = useState(null);
   const [namePromptOpen, setNamePromptOpen] = useState(false);
   const [panel, setPanel] = useState(null);
@@ -274,7 +273,6 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
       if (draft.length === wordLength && isValidWord(draft)) {
         setRevealingRow(guessIndex);
         submit(draft);
-        setDraft('');
       } else {
         setInvalidGuess(true);
       }
@@ -287,7 +285,7 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
   useEffect(() => {
     function handleKeyDown(e) {
       if (picking) {
-        if (e.key === 'Escape') setPicking(false);
+        if (e.key === 'Escape') setPickerOpen(false);
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) {
@@ -334,7 +332,8 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
     <div className="game">
       <header className="game-header">
         <GameTitle />
-        <InviteFriends onInvite={handleInvite} announcement={announcement} />
+        <InviteFriends onInvite={handleInvite}
+          announcement={nextRound ? `Round ${roundNumber} · Round ${nextRound} ready` : announcement} />
       </header>
       <WordleBoard word={word} previousGuesses={previousGuesses} guessIndex={guessIndex}
         invalidGuess={invalidGuess} revealingRow={revealingRow}
@@ -342,10 +341,10 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
       {finished ? (
         <section className="round-finish" aria-label="Round complete">
           <h2>{outcome.solved ? `Solved in ${outcome.score}!` : `The word was ${word.toUpperCase()}`}</h2>
-          <button className="pick-action create-game" onClick={startRandom}>
-            Next random round <span aria-hidden="true">→</span>
+          <button className="pick-action create-game" onClick={nextRound ? joinNext : startRandom}>
+            {nextRound ? `Join round ${nextRound}` : 'Next random round'} <span aria-hidden="true">→</span>
           </button>
-          {online.length > 1 && <p>Starts a new word for everyone, even if they’re still guessing.</p>}
+          {!nextRound && online.length > 1 && <p>Friends can finish this word and join when they’re ready.</p>}
         </section>
       ) : <Keyboard handleKeyPress={handleKeyPress} letterColors={keyboardLetterColors}/>}
       {panel === 'history' &&
@@ -365,7 +364,11 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
         />
       }
       <div className="button new-game">
-        <button className="button-text new-game-button" onClick={() => setPicking(true)}>New game</button>
+        {nextRound
+          ? !finished && <button className="button-text new-game-button join-round" onClick={joinNext}>
+            Join round {nextRound} <span aria-hidden="true">→</span>
+          </button>
+          : <button className="button-text new-game-button" onClick={() => setPickerOpen(true)}>New game</button>}
         {session.history?.length > 0 &&
           <button className="button-text new-game-button" onClick={() => setPanel('history')}>History</button>
         }
@@ -380,7 +383,7 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online,
       {picking &&
         <div className="modal-backdrop">
           <div className="modal-sheet" role="dialog" aria-modal="true" aria-label="New game">
-            <WordPicker isValidWord={isValidWord} onStart={startRound} onRandom={startRandom} onCancel={() => setPicking(false)}
+            <WordPicker isValidWord={isValidWord} onStart={startRound} onRandom={startRandom} onCancel={() => setPickerOpen(false)}
               group={Object.keys(session.players).length > 1 || online.length > 1} />
           </div>
         </div>

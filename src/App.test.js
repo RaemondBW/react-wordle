@@ -85,28 +85,130 @@ test('a result link imports the player and strips the result from the address', 
   expect(screen.getByText('Solved in 1')).toBeInTheDocument();
 });
 
-test('a returning player receives their guesses and follows a new round without reconnecting', () => {
-  goTo({ room, word: 'crane', round: 1 });
-  const peer = fakePeer();
-  Peer.mockImplementationOnce(() => peer);
-  render(<App />);
+const connectFriend = () => {
+  const peer = Peer.mock.results[0].value;
   const conn = Object.assign(new EventEmitter(), { peer: 'other', open: true, send: jest.fn(), close: jest.fn() });
   act(() => {
     peer.emit('open');
     peer.emit('connection', conn);
     conn.emit('open');
-    conn.emit('data', { t: 'state', session: current });
   });
-  expect(board()).toHaveTextContent('S');
-  click('New game');
-  act(() => {
-    conn.emit('data', { t: 'state', session: { round: 2, word: 'apple', startedBy: 'Pat', players: {} } });
-    conn.emit('data', { t: 'state', session: current });
-  });
-  expect(screen.queryByRole('dialog')).toBeNull();
+  return session => act(() => { conn.emit('data', { t: 'state', session }); });
+};
+
+const laterRound = {
+  round: 2, word: 'apple', startedBy: 'Pat',
+  players: { friend123: { name: 'Pat', guesses: ['bread'], updated: 200 } },
+};
+const savedRoom = () => JSON.parse(localStorage.getItem('wordle-room-' + room));
+
+test('a player can finish their original word and join the existing next round without reconnecting', () => {
+  jest.useFakeTimers();
+  goTo({ room, word: 'crane', round: 1 });
+  render(<App />);
+  const receive = connectFriend();
+  receive(current);
+  click('C');
+  click('R');
+  receive({ ...laterRound, history: [{ ...current, players: {
+    friend123: { name: 'Pat', guesses: ['crane'], updated: 200 },
+  } }] });
+  receive(current);
+  expect(board()).toHaveTextContent(/^SLATE/);
+  expect(board()).toHaveTextContent(/CR$/);
+  expect(screen.getByRole('status')).toHaveTextContent('Round 1 · Round 2 ready');
+  expect(screen.queryByRole('button', { name: 'History' })).toBeNull();
+  click('Players · 2');
+  expect(screen.queryByRole('group', { name: 'CRANE' })).toBeNull();
+  click('Close');
+  for (const key of ['A', 'N', 'E', 'ENTER']) click(key);
+  act(() => jest.advanceTimersByTime(2000));
+  expect(screen.getByText('Solved in 2!')).toBeInTheDocument();
+  expect(savedRoom().history[0].players[playerId].guesses).toEqual(['slate', 'crane']);
+  expect(savedRoom().players[playerId].guesses).toEqual([]);
+  expect(screen.queryByRole('button', { name: 'Next random round' })).toBeNull();
+  click('Join round 2');
+  expect(board()).not.toHaveTextContent('SLATE');
+  expect(screen.getByRole('button', { name: 'Pat' })).toBeInTheDocument();
+  expect(savedRoom().round).toBe(2);
+  expect(savedRoom().word).toBe('apple');
   expect(urlArgs()).toEqual({ word: 'crane', room, round: '1' });
-  expect(screen.getByRole('status')).toHaveTextContent('Pat started a new game');
+  expect(Peer).toHaveBeenCalledTimes(1);
+  click('History');
+  expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
+  expect(screen.getByRole('group', { name: 'SLATE' })).toBeInTheDocument();
+});
+
+test('a first draft survives a round change and a reload restores the unfinished board with later rounds queued', () => {
+  goTo({ room, word: 'crane', round: 1 });
+  const { unmount } = render(<App />);
+  const receive = connectFriend();
+  click('S');
+  receive(laterRound);
+  expect(board()).toHaveTextContent(/^S$/);
+  for (const key of ['L', 'A', 'T', 'E', 'ENTER']) click(key);
+  receive({ word: 'peach', round: 3, players: {} });
+  unmount();
+  render(<App />);
+  expect(board()).toHaveTextContent(/^SLATE$/);
+  click('Join round 2');
+  click('History');
+  expect(screen.getAllByRole('option')).toHaveLength(1);
+  expect(screen.getByRole('option')).toHaveTextContent('Round 1 · CRANE');
+  click('Back to game');
+  for (const key of ['A', 'P', 'P', 'L', 'E', 'ENTER']) click(key);
+  expect(savedRoom().history[0].players[playerId].guesses).toEqual(['apple']);
+  expect(savedRoom().history[1].players[playerId].guesses).toEqual(['slate']);
+  expect(savedRoom().players[playerId].guesses).toEqual([]);
+  click('Join round 3');
+  expect(savedRoom().playingRound).toBe(3);
   expect(board()).toHaveTextContent(/^$/);
+});
+
+test('using the last guess on an earlier word offers the waiting round after the reveal', () => {
+  jest.useFakeTimers();
+  goTo({ room, word: 'crane', round: 1 });
+  render(<App />);
+  const receive = connectFriend();
+  receive({ ...current, players: {
+    [playerId]: { name: 'Sam', guesses: ['slate', 'apple', 'mango', 'raise', 'peach'] },
+  } });
+  receive(laterRound);
+  for (const key of ['C', 'H', 'A', 'R', 'M', 'ENTER']) click(key);
+  act(() => jest.advanceTimersByTime(2000));
+  expect(screen.getByText('The word was CRANE')).toBeInTheDocument();
+  click('Join round 2');
+  expect(savedRoom().round).toBe(2);
+  expect(savedRoom().players[playerId].guesses).toEqual([]);
+  expect(savedRoom().history[0].players[playerId].guesses).toHaveLength(6);
+});
+
+test('fresh invitees join the latest round, then stay on it even before their first guess', () => {
+  goTo({ room, word: 'crane', round: 1 });
+  render(<App />);
+  const receive = connectFriend();
+  receive(laterRound);
+  expect(screen.getByRole('status')).toHaveTextContent('Pat started a new game');
+  expect(savedRoom().playingRound).toBe(2);
+  click('New game');
+  receive({ word: 'peach', round: 3, players: {} });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(savedRoom().playingRound).toBe(2);
+  click('A');
+  expect(board()).toHaveTextContent(/^A/);
+  click('Join round 3');
+  expect(board()).toHaveTextContent(/^$/);
+});
+
+test('a player who already finished follows a friend to the new round', () => {
+  goTo({ room, word: 'crane', round: 1 });
+  render(<App />);
+  const receive = connectFriend();
+  receive({ ...current, players: { [playerId]: { name: 'Sam', guesses: ['crane'] } } });
+  expect(screen.getByText('Solved in 1!')).toBeInTheDocument();
+  receive(laterRound);
+  expect(screen.getByRole('status')).toHaveTextContent('Pat started a new game');
+  expect(savedRoom().playingRound).toBe(2);
   expect(Peer).toHaveBeenCalledTimes(1);
 });
 

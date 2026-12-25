@@ -1,14 +1,6 @@
 import React, { useState } from 'react';
 import { scoreGuess } from './scoring';
-
-const MAX_GUESSES = 6;
-
-export const playerOutcome = (player, word) => {
-  const solvedAt = player.guesses.indexOf(word);
-  if (solvedAt !== -1) return { done: true, solved: true, score: solvedAt + 1 };
-  if (player.guesses.length >= MAX_GUESSES) return { done: true, solved: false, score: MAX_GUESSES + 1 };
-  return { done: false, solved: false, score: MAX_GUESSES + 2 };
-};
+import { MAX_GUESSES, playerOutcome } from './session';
 
 // A stable colour per player, so their marker on the board and their card match.
 const PLAYER_COLORS = ['#3b7dd8', '#d0533a', '#8a4fc7', '#1f9c8f', '#d18b1f', '#c2417f', '#5a6b7d', '#6b8e23'];

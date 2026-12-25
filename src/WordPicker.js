@@ -48,7 +48,7 @@ const PlayGuide = () => (
         </svg>
         <div>
           <h3>Play another round</h3>
-          <p>Start a new round for everyone when you’re ready. Open History to see earlier guesses.</p>
+          <p>Finish at your own pace. Join the next round when you’re ready, or revisit guesses in History.</p>
         </div>
       </li>
     </ol>
@@ -79,7 +79,7 @@ const WordPicker = ({ onStart, onCancel, isValidWord, group, onRandom }) => {
     <form className="word-picker" onSubmit={create}>
       {onCancel && <h2>New game</h2>}
       <label htmlFor="word">Pick a five-letter word for friends to guess.</label>
-      {group && <p className="round-note">Starting a game moves everyone here to a new board, even if they’re still playing.</p>}
+      {group && <p className="round-note">Friends can finish their current word and join this round when they’re ready.</p>}
       <div className="pick-controls">
         <div className="pick-field">
           {/* Keep native selection, paste and keyboard editing in a single text field. */}
