@@ -364,13 +364,22 @@
 }
 
 .session-players {
+  --card-gap: 10px;
+  position: relative;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 10px;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% + var(--card-gap)) / var(--boards-across) - var(--card-gap));
+  gap: var(--card-gap);
   margin-top: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: thin;
 }
 
 .session-player {
+  scroll-snap-align: start;
   min-width: 0;
   padding: 8px;
   border-radius: 6px;
@@ -378,7 +387,7 @@
 }
 
 .session-player.me {
-  outline: 2px solid #d3d6da;
+  box-shadow: inset 0 0 0 2px #d3d6da;
 }
 
 .session-player-name {
@@ -427,7 +436,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--row-gap);
-  min-height: calc(var(--guess-rows) * (var(--tile-size) + var(--row-gap)) - var(--row-gap));
 }
 
 .mini-row {
@@ -582,11 +590,6 @@ html, body {
   font: 800 14px Nunito, system-ui, sans-serif;
 }
 
-.session-panel .session-button:disabled {
-  background-color: #e9eee9;
-  color: #59645f;
-}
-
 .standings {
   width: 100%;
   table-layout: fixed;
@@ -639,7 +642,6 @@ html, body {
 .round-picker {
   display: flex;
   gap: 6px;
-  margin-top: 16px;
   align-items: stretch;
 }
 
@@ -673,7 +675,7 @@ html, body {
 
 @media (max-width: 380px) {
   .modal-sheet.session-panel { padding: 12px; }
-  .session-players { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .session-players { --card-gap: 6px; }
   .session-player { padding: 6px; }
   .session-player-name { gap: 3px; font-size: 13px; }
   .standings .player-marker { display: none; }
@@ -681,7 +683,8 @@ html, body {
   .players-button { font-size: 13px; }
 }
 
-/* Only the leaderboard scrolls. The round controls and boards stay visible. */
+/* Stack both views in the same space to keep the tabs and scroll positions
+   steady when switching between the leaderboard and a round. */
 .modal-sheet.session-panel {
   display: flex;
   flex-direction: column;
@@ -689,16 +692,59 @@ html, body {
   overscroll-behavior: contain;
 }
 
+.session-tabs {
+  display: flex;
+  flex: none;
+  background: #e9eee9;
+  padding: 4px;
+  border-radius: 12px;
+  gap: 4px;
+  margin: 4px 0 10px;
+}
+
+.session-tabs button {
+  flex: 1;
+  cursor: pointer;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #41554b;
+  font: 800 15px Nunito, system-ui, sans-serif;
+  padding: 8px 0;
+}
+
+.session-tabs [aria-selected="true"] {
+  color: white;
+  background: var(--green);
+}
+
+.session-views {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+}
+
+.session-views [role="tabpanel"] {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.session-views [aria-hidden="true"][role="tabpanel"] {
+  visibility: hidden;
+}
+
 .session-summary {
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 
 .standings-scroll {
   overflow-y: auto;
   overscroll-behavior: contain;
-  max-height: min(32dvh, 280px);
+  max-height: min(46dvh, 290px);
 }
 
 .standings thead {
@@ -706,11 +752,6 @@ html, body {
   top: 0;
   background: white;
   box-shadow: 0 1px #e4e9e5;
-}
-
-.round-details {
-  flex: none;
-  min-width: 0;
 }
 
 .board-pages {
@@ -745,27 +786,31 @@ html, body {
   .session-panel h2 { font-size: 20px; }
   .session-header { margin: 2px 0; }
   .session-note { margin-top: 4px; line-height: 1.2; }
-  .session-panel .session-actions, .round-picker, .session-players { margin-top: 7px; }
+  .session-panel .session-actions, .session-players { margin-top: 7px; }
   .session-player { padding: 5px; }
   .session-player-outcome { margin-bottom: 3px; }
   .mini-grid { --tile-size: 16px; }
   .standings th, .standings td { padding-block: 3px; }
 }
 
-/* Put both sections side by side on landscape phones. */
+/* Landscape phones keep the two tabs and actions beside the chosen view. */
 @media (min-width: 550px) and (max-height: 500px) {
   .modal-sheet.session-panel {
-    flex-direction: row;
-    max-width: 820px;
-    gap: 14px;
+    max-width: 790px;
+    display: grid;
+    grid-template-columns: minmax(205px, 36%) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    column-gap: 14px;
   }
-  .session-summary, .round-details { flex: 1; min-width: 0; }
-  .session-panel .modal-close { right: auto; left: calc(50% - 48px); top: 3px; }
-  .standings-scroll { max-height: none; }
-  .round-picker { margin-top: 0; }
-  .session-players { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .session-panel .modal-close { right: auto; left: calc(36% - 30px); top: 3px; }
+  .session-panel h2 { font-size: 17px; }
+  .session-tabs, .session-panel .session-actions { flex-direction: column; }
+  .session-panel .session-actions { align-self: end; }
+  .session-views { grid-area: 1 / 2 / 4 / 3; }
+  .standings-scroll { max-height: min(70dvh, 300px); }
   .standings .player-marker { display: none; }
   .standings thead { font-size: 11px; }
+  .session-players { --card-gap: 6px; }
 }
 
 @media (max-height: 530px) {
@@ -779,7 +824,8 @@ html, body {
 
 @media (max-width: 549px) and (max-height: 530px) {
   .modal-sheet.session-panel { max-height: calc(100dvh - 8px); padding: 8px; }
-  .session-summary .session-note { display: none; }
+  .session-tabs { margin: 2px 0 5px; }
+  .session-tabs button { padding: 5px 0; font-size: 14px; }
   .session-header { gap: 2px; }
   .session-status, .rename { font-size: 11px; }
   .session-player-name { font-size: 12px; }

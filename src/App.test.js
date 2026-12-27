@@ -3,7 +3,7 @@ import { EventEmitter } from 'events';
 import Cookies from 'js-cookie';
 import Peer from 'peerjs';
 import App from './App';
-import { encodeResult, mergeRoom, mergeRound, RoomConnection, sessionStandings } from './session';
+import { mergeRoom, mergeRound, RoomConnection, sessionStandings } from './session';
 
 jest.mock('peerjs', () => jest.fn());
 Object.defineProperty(window, 'crypto', { value: require('crypto').webcrypto });
@@ -18,6 +18,7 @@ const urlArgs = () => Object.fromEntries(new URLSearchParams(atob(window.locatio
 const goTo = (params) => window.history.replaceState(null, '', '/wordle/?' + btoa(new URLSearchParams(params)));
 const board = () => screen.getByRole('group', { name: 'Game board' });
 const click = (name) => fireEvent.click(screen.getByRole('button', { name }));
+const selectTab = name => fireEvent.click(screen.getByRole('tab', { name }));
 const fakePeer = () => Object.assign(new EventEmitter(), { destroy: jest.fn() });
 
 beforeEach(() => {
@@ -82,6 +83,7 @@ test('a result link imports the player and strips the result from the address', 
   expect(urlArgs()).toEqual({ word: 'crane', room, round: '1' });
   click('Players & history · 2');
   expect(screen.getByRole('rowheader', { name: /Pat/ })).toBeInTheDocument();
+  selectTab('Player history');
   expect(screen.getByText('Solved in 1')).toBeInTheDocument();
 });
 
@@ -119,12 +121,18 @@ test('a player can finish their original word and join the existing next round w
   expect(board()).toHaveTextContent(/CR$/);
   expect(screen.getByRole('status')).toHaveTextContent('Round 1 · Round 2 ready');
   expect(screen.queryByRole('button', { name: 'History' })).toBeNull();
-  click('Players & history · 2');
+  click('Pat');
+  expect(screen.getByRole('tab', { name: 'Player history' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.queryByRole('group', { name: 'CRANE' })).toBeNull();
   click('Close');
   for (const key of ['A', 'N', 'E', 'ENTER']) click(key);
   act(() => jest.advanceTimersByTime(2000));
   expect(screen.getByText('Solved in 2!')).toBeInTheDocument();
+  click('Players & history · 2');
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByRole('button', { name: 'Invite friends' })).toBeEnabled();
+  expect(within(dialog).queryByRole('button', { name: 'Share my result' })).toBeNull();
+  click('Close');
   expect(savedRoom().history[0].players[playerId].guesses).toEqual(['slate', 'crane']);
   expect(savedRoom().players[playerId].guesses).toEqual([]);
   expect(screen.queryByRole('button', { name: 'Next random round' })).toBeNull();
@@ -136,6 +144,7 @@ test('a player can finish their original word and join the existing next round w
   expect(urlArgs()).toEqual({ word: 'crane', room, round: '1' });
   expect(Peer).toHaveBeenCalledTimes(1);
   click(/Players & history/);
+  selectTab('Player history');
   click('Previous round');
   expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
   expect(screen.getByRole('group', { name: 'SLATE' })).toBeInTheDocument();
@@ -155,6 +164,7 @@ test('a first draft survives a round change and a reload restores the unfinished
   expect(board()).toHaveTextContent(/^SLATE$/);
   click('Join round 2');
   click(/Players & history/);
+  selectTab('Player history');
   click('Previous round');
   expect(screen.getAllByRole('option')).toHaveLength(2);
   expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
@@ -380,6 +390,7 @@ test.each([
   render(<App />);
   click('A');
   click(/Players & history/);
+  selectTab('Player history');
   click('Previous round');
   expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
   expect(screen.getByRole('group', { name: 'BREAD' })).toBeInTheDocument();
@@ -406,17 +417,17 @@ test('a late guess merges into history without replacing the current board or du
 });
 
 test('a shared result from a later round opens on the original link and keeps boards separate', () => {
-  const later = { ...current, round: 2, word: 'apple', players: {
-    friend123: { name: 'Pat', guesses: ['peach', 'apple'] },
-  } };
-  goTo({ room, word: 'crane', round: 1, r: encodeResult('friend123', later) });
+  const result = { id: 'friend123', n: 'Pat', g: ['peach', 'apple'], word: 'apple', round: 2 };
+  goTo({ room, word: 'crane', round: 1, r: JSON.stringify(result) });
   render(<App />);
   expect(urlArgs()).toEqual({ room, word: 'crane', round: '1' });
   click('Players & history · 2');
+  selectTab('Player history');
   expect(screen.getByText('Solved in 2')).toBeInTheDocument();
   expect(screen.queryByRole('group', { name: 'APPLE' })).toBeNull();
   click('Close');
   click(/Players & history/);
+  selectTab('Player history');
   click('Previous round');
   expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
   expect(screen.getByText('No guesses were submitted this round.')).toBeInTheDocument();
@@ -550,23 +561,27 @@ test('one panel keeps session standings and selected guesses in sync when a late
   expect(rows()[0]).toHaveTextContent(/Pat.*1\.00/);
   expect(rows()[1]).toHaveTextContent(/Sam.*2\.00/);
   expect(dialog).not.toHaveTextContent('APPLE');
+  selectTab('Player history');
   click('Previous round');
   expect(screen.getByRole('group', { name: 'CRANE' })).toBeInTheDocument();
   receive({ ...first, players: {
     friend123: { name: 'Pat', guesses: ['apple', 'peach', 'raise', 'crane'] },
   } });
+  selectTab('Leaderboard');
   expect(rows()[0]).toHaveTextContent(/Sam.*2\.00/);
   expect(rows()[1]).toHaveTextContent(/Pat.*2\.50/);
+  selectTab('Player history');
   expect(screen.getByRole('combobox')).toHaveValue('1');
   expect(screen.getAllByRole('group', { name: 'CRANE' })).toHaveLength(2);
   click('Next round');
   expect(screen.getByRole('combobox')).toHaveValue('2');
   expect(dialog).not.toHaveTextContent('APPLE');
-  expect(screen.getByRole('button', { name: 'Share my result' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Share my result' })).toBeNull();
+  selectTab('Leaderboard');
   expect(rows()[1]).toHaveTextContent(/Pat.*2\.50/);
 });
 
-test('large groups can page through guesses without changing rounds or losing their leaderboard position', () => {
+test('player history scrolls one board at a time and keeps both tab positions', () => {
   goTo({ room, word: 'crane', round: 1 });
   const players = Object.fromEntries(['Ali', 'Bo', 'Cal', 'Di', 'Eli', 'Fay'].map((name, i) => [
     'friend00' + i, { name, guesses: ['slate'] },
@@ -579,16 +594,25 @@ test('large groups can page through guesses without changing rounds or losing th
   const standings = screen.getByRole('region', { name: 'Player standings' });
   expect(within(standings).getAllByRole('rowheader')).toHaveLength(7);
   standings.scrollTop = 80;
-  expect(screen.getByText('Players 1–3 of 7')).toBeInTheDocument();
-  click('Next players');
-  expect(screen.getByText('Players 4–6 of 7')).toBeInTheDocument();
-  click('Next players');
-  expect(screen.getByText('Player 7 of 7')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Next players' })).toBeDisabled();
+  const leaderboard = screen.getByRole('tab', { name: 'Leaderboard', selected: true });
+  expect(screen.queryByRole('combobox')).toBeNull();
+  fireEvent.keyDown(leaderboard, { key: 'ArrowRight' });
+  expect(screen.getByRole('tab', { name: 'Player history', selected: true })).toHaveFocus();
+  expect(screen.queryByRole('table')).toBeNull();
+  const strip = screen.getByRole('region', { name: 'Player guesses' });
+  expect(within(strip).getAllByRole('group', { name: 'Guess 1' })).toHaveLength(6);
+  Object.defineProperties(strip, { clientWidth: { value: 450 }, scrollWidth: { value: 1050 } });
+  fireEvent.scroll(strip, { target: { scrollLeft: 150 } });
+  expect(screen.getByText('Players 2–4 of 7')).toBeInTheDocument();
+  fireEvent.scroll(strip, { target: { scrollLeft: 600 } });
+  expect(screen.getByText('Players 5–7 of 7')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Next player' })).toBeDisabled();
   expect(screen.getByRole('combobox')).toHaveValue('2');
-  click('Previous players');
+  selectTab('Leaderboard');
+  expect(screen.getByRole('region', { name: 'Player standings' }).scrollTop).toBe(80);
+  selectTab('Player history');
+  expect(screen.getByRole('region', { name: 'Player guesses' }).scrollLeft).toBe(600);
   click('Previous round');
   expect(screen.getByText('Players 1–3 of 6')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Previous players' })).toBeDisabled();
-  expect(screen.getByRole('region', { name: 'Player standings' }).scrollTop).toBe(80);
+  expect(screen.getByRole('button', { name: 'Previous player' })).toBeDisabled();
 });

@@ -7,7 +7,7 @@ import { scoreGuess } from './scoring';
 import { SessionModal, NamePrompt, playerColor, playerInitial, markerRow } from './SessionPanel';
 import {
   useRoomSession, newRoomId, isValidRoomId, getPlayerId, isWord, isRound,
-  encodeResult, decodeResult, getSavedName, saveName, playerOutcome, MAX_GUESSES as numberOfGuesses,
+  decodeResult, getSavedName, saveName, playerOutcome, MAX_GUESSES as numberOfGuesses,
 } from './session';
 
 const wordLength = 5;
@@ -19,10 +19,9 @@ const revealDuration = flipStagger * (wordLength - 1) + flipDuration;
 
 const wordleAnswerSet = new Set(wordleAnswers);
 
-// The query string is base64 of "word=...&room=...&round=...&r=..." so the answer isn't readable at a glance.
-const gameUrl = (word, room, round, result) => {
+// The query string is base64 of "word=...&room=...&round=..." so the answer isn't readable at a glance.
+const gameUrl = (word, room, round) => {
   const params = new URLSearchParams({ word, room, round });
-  if (result) params.set('r', result);
   return window.location.origin + window.location.pathname + `?${btoa(params.toString())}`;
 };
 
@@ -44,22 +43,18 @@ const readGame = () => {
   return { word, room, round, invited, result: args.r ? decodeResult(args.r) : null };
 };
 
-const emojiGrid = (guesses, word) => guesses
-  .map((guess) => scoreGuess(guess, word).map((c) => ({ green: '🟩', yellow: '🟨', gray: '⬜' })[c]).join(''))
-  .join('\n');
-
 // Share sheet on phones, clipboard elsewhere. Returns a message to show, if any.
-const shareLink = async (url, resultText) => {
+const shareLink = async (url) => {
   if (navigator.share) {
     try {
-      await navigator.share({ text: resultText || 'Join me for a game of Wordle with Friends!', url });
+      await navigator.share({ text: 'Join me for a game of Wordle with Friends!', url });
       return '';
     } catch (e) {
       if (e && e.name === 'AbortError') return '';
     }
   }
   try {
-    await navigator.clipboard.writeText(resultText ? `${resultText}\n${url}` : url);
+    await navigator.clipboard.writeText(url);
     return 'Link copied';
   } catch (e) {
     window.prompt('Copy this link:', url);
@@ -149,10 +144,11 @@ const WordleBoard = ({word, previousGuesses, guessIndex, invalidGuess, revealing
             </div>
           ))}
           {markers[word_index] && markers[word_index].length > 0 &&
-            <button className="row-markers" onClick={onMarkerClick}
+            <button className="row-markers"
+              onClick={event => onMarkerClick(event.target.dataset.playerId || markers[word_index][0].id)}
               aria-label={markers[word_index].map((m) => m.name).join(', ')}>
               {markers[word_index].slice(0, markers[word_index].length > MAX_MARKERS_PER_ROW ? MAX_MARKERS_PER_ROW - 1 : MAX_MARKERS_PER_ROW).map((m) => (
-                <span key={m.id} title={m.name}
+                <span key={m.id} data-player-id={m.id} title={m.name}
                   className={`player-marker ${m.state} ${m.online ? '' : 'offline'}`}
                   style={{ backgroundColor: m.color }}>{m.initial}</span>
               ))}
@@ -209,7 +205,7 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
   const picking = pickerOpen && !nextRound;
   const [revealingRow, setRevealingRow] = useState(null);
   const [namePromptOpen, setNamePromptOpen] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [panel, setPanel] = useState(null);
   // Keep the usual invite hint during a short handshake. A longer wait
   // offers the same retry as Players, without navigating away from a guess.
   const [showRetry, setShowRetry] = useState(false);
@@ -239,7 +235,7 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
   // Drop focus from whatever opened the modal, or typing on a real keyboard
   // would be ignored (and Enter would just reopen it).
   const closePanel = () => {
-    setPanelOpen(false);
+    setPanel(null);
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   };
 
@@ -271,15 +267,7 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
     });
   });
 
-  const handleInvite = () => shareLink(sessionUrl());
-
-  const handleShareResult = () => {
-    const mine = session.players[playerId];
-    if (!mine) return Promise.resolve('');
-    const outcome = playerOutcome(mine, word);
-    const text = `Wordle with Friends ${outcome.solved ? outcome.score : 'X'}/${numberOfGuesses}\n${emojiGrid(mine.guesses, word)}`;
-    return shareLink(sessionUrl(encodeResult(playerId, session)), text);
-  };
+  const handleInvite = () => shareLink(sessionUrl);
 
   // Wait until the flip finishes before updating the keyboard.
   const keyboardLetterColors = getKeyboardLetterColors(
@@ -288,7 +276,7 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
   );
 
   const handleKeyPress = (letter) => {
-    if (outcome.done || isRevealing || namePromptOpen || panelOpen || picking) return;
+    if (outcome.done || isRevealing || namePromptOpen || panel || picking) return;
     setInvalidGuess(false);
     if (letter === '⌫') {
       setDraft(draft.slice(0, -1));
@@ -317,7 +305,7 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
       if (e.target instanceof Element && e.target.closest('input, textarea')) {
         return;
       }
-      if (panelOpen) {
+      if (panel) {
         if (e.key === 'Escape') closePanel();
         return;
       }
@@ -355,12 +343,12 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
     <div className="game">
       <header className="game-header">
         <GameTitle />
-        <InviteFriends onInvite={handleInvite} onReconnect={showRetry && !connected && !panelOpen ? retry : null}
+        <InviteFriends onInvite={handleInvite} onReconnect={showRetry && !connected && !panel ? retry : null}
           announcement={nextRound ? `Round ${roundNumber} · Round ${nextRound} ready` : announcement} />
       </header>
       <WordleBoard word={word} previousGuesses={previousGuesses} guessIndex={guessIndex}
         invalidGuess={invalidGuess} revealingRow={revealingRow}
-        markers={rowMarkers} onMarkerClick={() => setPanelOpen(true)}/>
+        markers={rowMarkers} onMarkerClick={id => setPanel({ initialPlayerId: id })}/>
       {finished ? (
         <section className="round-finish" aria-label="Round complete">
           <h2>{outcome.solved ? `Solved in ${outcome.score}!` : `The word was ${word.toUpperCase()}`}</h2>
@@ -370,8 +358,9 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
           {!nextRound && online.length > 1 && <p>Friends can finish this word and join when they’re ready.</p>}
         </section>
       ) : <Keyboard handleKeyPress={handleKeyPress} letterColors={keyboardLetterColors}/>}
-      {panelOpen &&
+      {panel &&
         <SessionModal
+          initialPlayerId={panel.initialPlayerId}
           onClose={closePanel}
           session={session}
           standings={standings}
@@ -382,7 +371,6 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
           playerId={playerId}
           iAmDone={finished}
           onInvite={handleInvite}
-          onShareResult={handleShareResult}
           onRename={() => setNamePromptOpen(true)}
         />
       }
@@ -392,7 +380,7 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
             Join round {nextRound} <span aria-hidden="true">→</span>
           </button>
           : <button className="button-text new-game-button" onClick={() => setPickerOpen(true)}>New game</button>}
-        <button className="button-text new-game-button players-button" onClick={() => setPanelOpen(true)}>
+        <button className="button-text new-game-button players-button" onClick={() => setPanel({})}>
           <span className={`dot ${status === 'connected' ? 'online' : 'waiting'}`} />
           <b>Players &amp; history · {standings.length}</b>
         </button>
@@ -441,8 +429,7 @@ const ConnectedRoom = ({ game, isValidWord, initialName }) => {
   // carry their own round in the payload, which we strip from the address bar.
   const { history } = state.session;
   const first = history?.length ? history[history.length - 1] : state.session;
-  const sessionUrl = (result) => gameUrl(first.word, game.room, first.round, result);
-  const address = sessionUrl();
+  const address = gameUrl(first.word, game.room, first.round);
   useEffect(() => {
     if (window.location.href !== address) window.history.replaceState(null, '', address);
   }, [address]);
@@ -450,7 +437,7 @@ const ConnectedRoom = ({ game, isValidWord, initialName }) => {
   // Remount just the board. Drafts, animations and dialogs belong to one
   // round, while the room and its live connections span the whole match.
   const notice = round > game.round && startedBy ? `${startedBy} started a new game` : '';
-  return <WordleGame key={`${round}-${word}`} {...state} sessionUrl={sessionUrl}
+  return <WordleGame key={`${round}-${word}`} {...state} sessionUrl={address}
     playerId={playerId} isValidWord={isValidWord} notice={notice} />;
 };
 

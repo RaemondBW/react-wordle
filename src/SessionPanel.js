@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { scoreGuess } from './scoring';
 import { MAX_GUESSES, playerOutcome } from './session';
 
@@ -51,19 +51,14 @@ const MiniGrid = ({ guesses, word, showLetters }) => (
   </div>
 );
 
-// Keep one row of boards visible. Short landscape screens share the
-// available width with the standings.
-const boardsPerPage = () =>
-  window.innerWidth >= 480 && window.innerHeight > 500 ? 3 : 2;
+const boardsAcross = () => {
+  const landscape = window.innerWidth >= 550 && window.innerHeight <= 500;
+  return window.innerWidth >= (landscape ? 720 : 480) ? 3 : 2;
+};
 
-const PlayerBoards = ({ board, online, playerId, iAmDone, archived }) => {
-  const [pageSize, setPageSize] = useState(boardsPerPage);
-  const [page, setPage] = useState(0);
-  useEffect(() => {
-    const resize = () => setPageSize(boardsPerPage());
-    window.addEventListener('resize', resize);
-    return () => window.removeEventListener('resize', resize);
-  }, []);
+const PlayerBoards = ({ board, online, playerId, iAmDone, archived, initialPlayerId }) => {
+  const strip = useRef(null);
+  const [capacity, setCapacity] = useState(boardsAcross);
   const { word } = board;
   const players = Object.entries(board.players)
     .map(([id, player]) => ({ id, player, outcome: playerOutcome(player, word) }))
@@ -71,21 +66,57 @@ const PlayerBoards = ({ board, online, playerId, iAmDone, archived }) => {
       || b.player.guesses.length - a.player.guesses.length
       || a.player.name.localeCompare(b.player.name));
 
-  const lastPage = Math.ceil(players.length / pageSize) - 1;
-  const current = Math.min(page, lastPage);
-  const start = current * pageSize;
-  const visible = players.slice(start, start + pageSize);
-  // Hold the controls still when the next page has fewer guesses.
-  const rows = Math.max(...players.map(({ player }) => player.guesses.length));
+  const count = Math.min(capacity, players.length);
+  const last = players.length - count;
+  const [initialIndex] = useState(() =>
+    Math.max(0, Math.min(last, players.findIndex(player => player.id === initialPlayerId))));
+  const [position, setPosition] = useState(initialIndex);
+  const start = Math.min(position, last);
+
+  useEffect(() => {
+    const resize = () => setCapacity(boardsAcross());
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+
+  // Land on the tapped marker without animating through the other boards.
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (initialIndex) el.scrollLeft = el.children[initialIndex].offsetLeft;
+  }, [initialIndex]);
+
+  const syncPosition = () => {
+    const el = strip.current;
+    const distance = el.scrollWidth - el.clientWidth;
+    const index = distance ? Math.round(el.scrollLeft * last / distance) : 0;
+    setPosition(Math.max(0, Math.min(last, index)));
+  };
+  const move = index => {
+    const el = strip.current;
+    const card = el.children[Math.max(0, Math.min(last, index))];
+    el.scrollTo({
+      left: card.offsetLeft,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+  };
+  const navigate = event => {
+    const target = { ArrowLeft: start - 1, ArrowRight: start + 1, Home: 0, End: last }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    move(target);
+  };
+
   return (
     <>
-      <div className="session-players" style={{ '--guess-rows': rows }}>
-        {visible.map(({ id, player, outcome }) => (
+      <div className="session-players" ref={strip} role="region" aria-label="Player guesses"
+        style={{ '--boards-across': count }} tabIndex={last ? 0 : undefined}
+        onScroll={syncPosition} onKeyDown={navigate}>
+        {players.map(({ id, player, outcome }) => (
           <div className={`session-player ${id === playerId ? 'me' : ''}`} key={id}>
             <div className="session-player-name">
               <span className={`player-marker ${archived || online.includes(id) ? '' : 'offline'}`}
                 style={{ backgroundColor: playerColor(id) }}>{playerInitial(player.name)}</span>
-              <span className="player-name-text">{player.name || 'Someone'}</span>
+              <span className="player-name-text" title={player.name}>{player.name || 'Someone'}</span>
               {id === playerId && <span className="you">(you)</span>}
             </div>
             <div className="session-player-outcome">{outcomeText(player, outcome, archived)}</div>
@@ -93,15 +124,11 @@ const PlayerBoards = ({ board, online, playerId, iAmDone, archived }) => {
           </div>
         ))}
       </div>
-      {lastPage > 0 &&
+      {last > 0 &&
         <div className="board-pages">
-          <button aria-label="Previous players" disabled={current === 0}
-            onClick={() => setPage(current - 1)}>‹</button>
-          <span aria-live="polite">
-            {visible.length === 1 ? `Player ${start + 1}` : `Players ${start + 1}–${start + visible.length}`} of {players.length}
-          </span>
-          <button aria-label="Next players" disabled={current === lastPage}
-            onClick={() => setPage(current + 1)}>›</button>
+          <button aria-label="Previous player" disabled={start === 0} onClick={() => move(start - 1)}>‹</button>
+          <span aria-live="polite">Players {start + 1}–{start + count} of {players.length}</span>
+          <button aria-label="Next player" disabled={start >= last} onClick={() => move(start + 1)}>›</button>
         </div>}
     </>
   );
@@ -141,8 +168,36 @@ const Standings = ({ standings, playerId, online }) => (
   </div>
 );
 
-const SessionPanel = ({ session, standings, roundNumber, status, onReconnect, online, playerId,
-  iAmDone, onInvite, onShareResult, onRename, onClose }) => {
+const tabs = [
+  { id: 'leaderboard', label: 'Leaderboard' },
+  { id: 'history', label: 'Player history' },
+];
+
+const SessionTabs = ({ active, onSelect }) => {
+  const navigate = event => {
+    const index = tabs.findIndex(tab => tab.id === active);
+    const next = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    onSelect(tabs[next].id);
+    event.currentTarget.children[next].focus();
+  };
+  return (
+    <div className="session-tabs" role="tablist" aria-label="Session views" onKeyDown={navigate}>
+      {tabs.map(({ id, label }) => (
+        <button key={id} id={`${id}-tab`} role="tab" aria-selected={active === id}
+          tabIndex={active === id ? 0 : -1} aria-controls={`${id}-panel`} onClick={() => onSelect(id)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+};
+
+const SessionPanel = ({ initialPlayerId, session, standings, roundNumber, status, onReconnect, online, playerId,
+  iAmDone, onInvite, onRename, onClose }) => {
+  const [tab, setTab] = useState(initialPlayerId ? 'history' : 'leaderboard');
+  const historyOpen = tab === 'history';
   const [flash, setFlash] = useState('');
   const [selected, setSelected] = useState(session.round);
   const boards = [session, ...(session.history || [])];
@@ -151,8 +206,8 @@ const SessionPanel = ({ session, standings, roundNumber, status, onReconnect, on
   const archived = index > 0;
   const offset = roundNumber - session.round;
 
-  const run = async (action) => {
-    const message = await action();
+  const invite = async () => {
+    const message = await onInvite();
     if (message) {
       setFlash(message);
       setTimeout(() => setFlash(''), 2500);
@@ -161,7 +216,7 @@ const SessionPanel = ({ session, standings, roundNumber, status, onReconnect, on
 
   return (
     <>
-      <div className="session-summary">
+      <div className="session-info">
         <h2 id="session-title">Players &amp; history</h2>
         <div className="session-header">
           <span className={`session-status ${status}`}>
@@ -171,45 +226,45 @@ const SessionPanel = ({ session, standings, roundNumber, status, onReconnect, on
           </span>
           <button className="rename" onClick={onRename}>Change name</button>
         </div>
-        <Standings standings={standings} playerId={playerId} online={online} />
-
-        <p className="session-note">Lowest average leads. Only finished rounds count, with {MAX_GUESSES} guesses for a loss.</p>
       </div>
-      <div className="round-details">
-        <div className="round-picker">
-          <button aria-label="Previous round" disabled={index === boards.length - 1}
-            onClick={() => setSelected(boards[index + 1].round)}>‹</button>
-          <select aria-label="View round" value={board.round} onChange={event => setSelected(Number(event.target.value))}>
-            {boards.map(item => (
-              <option key={item.round} value={item.round}>
-                Round {item.round + offset} · {item === session ? 'Current' : item.word.toUpperCase()}
-              </option>
-            ))}
-          </select>
-          <button aria-label="Next round" disabled={!archived}
-            onClick={() => setSelected(boards[index - 1].round)}>›</button>
+      <SessionTabs active={tab} onSelect={setTab} />
+      <div className="session-views">
+        <div className="session-summary" id="leaderboard-panel" role="tabpanel"
+          aria-labelledby="leaderboard-tab" aria-hidden={historyOpen}>
+          <Standings standings={standings} playerId={playerId} online={online} />
+          <p className="session-note">Lowest average leads. Only finished rounds count, with {MAX_GUESSES} guesses for a loss.</p>
         </div>
-        {Object.keys(board.players).length
-          ? <PlayerBoards key={board.round} board={board} playerId={playerId} online={online} iAmDone={iAmDone} archived={archived} />
-          : <p className="session-note">No guesses were submitted this round.</p>}
-        {!archived && !iAmDone && Object.keys(board.players).length > 1 &&
-          <p className="session-note spoiler-note">Other players’ letters show up once you finish.</p>}
-
-        <div className="session-actions">
-          {archived ? (
-            <button className="session-button" onClick={onClose}>Back to game</button>
-          ) : (
-            <>
-              <button className="session-button" onClick={() => run(onInvite)}>Invite friends</button>
-              <button className="session-button" disabled={!iAmDone} onClick={() => run(onShareResult)}
-                title={iAmDone ? '' : 'Finish your game first'}>
-                Share my result
-              </button>
-            </>
-          )}
+        <div className="round-details" id="history-panel" role="tabpanel"
+          aria-labelledby="history-tab" aria-hidden={!historyOpen}>
+          <div className="round-picker">
+            <button aria-label="Previous round" disabled={index === boards.length - 1}
+              onClick={() => setSelected(boards[index + 1].round)}>‹</button>
+            <select aria-label="View round" value={board.round} onChange={event => setSelected(Number(event.target.value))}>
+              {boards.map(item => (
+                <option key={item.round} value={item.round}>
+                  Round {item.round + offset} · {item === session ? 'Current' : item.word.toUpperCase()}
+                </option>
+              ))}
+            </select>
+            <button aria-label="Next round" disabled={!archived}
+              onClick={() => setSelected(boards[index - 1].round)}>›</button>
+          </div>
+          {Object.keys(board.players).length
+            ? <PlayerBoards key={board.round} board={board} playerId={playerId} online={online}
+              iAmDone={iAmDone} archived={archived} initialPlayerId={!archived ? initialPlayerId : undefined} />
+            : <p className="session-note">No guesses were submitted this round.</p>}
+          {!archived && !iAmDone && Object.keys(board.players).length > 1 &&
+            <p className="session-note spoiler-note">Other players’ letters show up once you finish.</p>}
         </div>
-        {flash && <div className="session-flash" role="status">{flash}</div>}
       </div>
+      <div className="session-actions">
+        {historyOpen && archived ? (
+          <button className="session-button" onClick={onClose}>Back to game</button>
+        ) : (
+          <button className="session-button" onClick={invite}>Invite friends</button>
+        )}
+      </div>
+      {flash && <div className="session-flash" role="status">{flash}</div>}
     </>
   );
 };

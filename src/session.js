@@ -244,13 +244,7 @@ const withPlayer = (session, id, name, guesses = session.players[id]?.guesses ||
   return { ...session, players: { ...session.players, [id]: player } };
 };
 
-// Result links carry one player's entry so it can reach people who were never
-// online at the same time as them.
-export const encodeResult = (playerId, { word, round, players }) => {
-  const player = players[playerId];
-  return JSON.stringify({ id: playerId, n: player.name, g: player.guesses, word, round });
-};
-
+// Continue to import results from links shared by earlier versions.
 export const decodeResult = (text) => {
   try {
     const data = JSON.parse(text);
