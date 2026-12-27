@@ -565,3 +565,30 @@ test('one panel keeps session standings and selected guesses in sync when a late
   expect(screen.getByRole('button', { name: 'Share my result' })).toBeDisabled();
   expect(rows()[1]).toHaveTextContent(/Pat.*2\.50/);
 });
+
+test('large groups can page through guesses without changing rounds or losing their leaderboard position', () => {
+  goTo({ room, word: 'crane', round: 1 });
+  const players = Object.fromEntries(['Ali', 'Bo', 'Cal', 'Di', 'Eli', 'Fay'].map((name, i) => [
+    'friend00' + i, { name, guesses: ['slate'] },
+  ]));
+  localStorage.setItem('wordle-room-' + room, JSON.stringify({
+    round: 2, word: 'apple', players, history: [{ ...current, players }],
+  }));
+  render(<App />);
+  click('Players & history · 7');
+  const standings = screen.getByRole('region', { name: 'Player standings' });
+  expect(within(standings).getAllByRole('rowheader')).toHaveLength(7);
+  standings.scrollTop = 80;
+  expect(screen.getByText('Players 1–3 of 7')).toBeInTheDocument();
+  click('Next players');
+  expect(screen.getByText('Players 4–6 of 7')).toBeInTheDocument();
+  click('Next players');
+  expect(screen.getByText('Player 7 of 7')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Next players' })).toBeDisabled();
+  expect(screen.getByRole('combobox')).toHaveValue('2');
+  click('Previous players');
+  click('Previous round');
+  expect(screen.getByText('Players 1–3 of 6')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Previous players' })).toBeDisabled();
+  expect(screen.getByRole('region', { name: 'Player standings' }).scrollTop).toBe(80);
+});
