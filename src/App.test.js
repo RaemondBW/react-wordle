@@ -581,7 +581,7 @@ test('one panel keeps session standings and selected guesses in sync when a late
   expect(rows()[1]).toHaveTextContent(/Pat.*2\.50/);
 });
 
-test('player history scrolls one board at a time and keeps both tab positions', () => {
+test('player history scrolls freely when columns overflow and keeps both tab positions', () => {
   goTo({ room, word: 'crane', round: 1 });
   const players = Object.fromEntries(['Ali', 'Bo', 'Cal', 'Di', 'Eli', 'Fay'].map((name, i) => [
     'friend00' + i, { name, guesses: ['slate'] },
@@ -601,18 +601,21 @@ test('player history scrolls one board at a time and keeps both tab positions', 
   expect(screen.queryByRole('table')).toBeNull();
   const strip = screen.getByRole('region', { name: 'Player guesses' });
   expect(within(strip).getAllByRole('group', { name: 'Guess 1' })).toHaveLength(6);
-  Object.defineProperties(strip, { clientWidth: { value: 450 }, scrollWidth: { value: 1050 } });
-  fireEvent.scroll(strip, { target: { scrollLeft: 150 } });
-  expect(screen.getByText('Players 2–4 of 7')).toBeInTheDocument();
-  fireEvent.scroll(strip, { target: { scrollLeft: 600 } });
-  expect(screen.getByText('Players 5–7 of 7')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Next player' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Next players' })).toBeNull();
+  Object.defineProperties(strip, { clientWidth: { value: 320 }, scrollWidth: { value: 520 } });
+  strip.scrollTo = jest.fn();
+  fireEvent.scroll(strip, { target: { scrollLeft: 57 } });
+  expect(strip.scrollTo).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Previous players' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Next players' })).toBeEnabled();
   expect(screen.getByRole('combobox')).toHaveValue('2');
   selectTab('Leaderboard');
   expect(screen.getByRole('region', { name: 'Player standings' }).scrollTop).toBe(80);
   selectTab('Player history');
-  expect(screen.getByRole('region', { name: 'Player guesses' }).scrollLeft).toBe(600);
+  expect(screen.getByRole('region', { name: 'Player guesses' }).scrollLeft).toBe(57);
+  fireEvent.scroll(strip, { target: { scrollLeft: 200 } });
+  expect(screen.getByRole('button', { name: 'Next players' })).toBeDisabled();
   click('Previous round');
-  expect(screen.getByText('Players 1–3 of 6')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Previous player' })).toBeDisabled();
+  expect(screen.getByRole('region', { name: 'Player guesses' }).scrollLeft).toBe(0);
+  expect(screen.queryByRole('button', { name: 'Previous players' })).toBeNull();
 });

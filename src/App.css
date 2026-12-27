@@ -363,25 +363,31 @@
   text-align: center;
 }
 
+.round-details {
+  display: flex;
+  flex-direction: column;
+}
+
 .session-players {
-  --card-gap: 10px;
+  --tile-size: 20px;
+  --tile-gap: 2px;
+  --card-padding: 8px;
   position: relative;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: calc((100% + var(--card-gap)) / var(--boards-across) - var(--card-gap));
-  gap: var(--card-gap);
+  display: flex;
+  flex-flow: column wrap;
+  align-content: safe center;
+  gap: 8px;
   margin-top: 12px;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
-  scroll-snap-type: x mandatory;
   scrollbar-width: thin;
 }
 
 .session-player {
-  scroll-snap-align: start;
-  min-width: 0;
-  padding: 8px;
+  flex: none;
+  width: calc(5 * var(--tile-size) + 4 * var(--tile-gap));
+  padding: var(--card-padding);
   border-radius: 6px;
   background-color: #f4f5f6;
 }
@@ -431,7 +437,6 @@
 }
 
 .mini-grid {
-  --tile-size: 20px;
   --row-gap: 2px;
   display: flex;
   flex-direction: column;
@@ -440,11 +445,11 @@
 
 .mini-row {
   display: flex;
-  gap: 2px;
+  gap: var(--tile-gap);
 }
 
 .mini-tile {
-  width: min(var(--tile-size), 5.8vw);
+  width: var(--tile-size);
   height: var(--tile-size);
   line-height: var(--tile-size);
   font-size: 11px;
@@ -675,8 +680,7 @@ html, body {
 
 @media (max-width: 380px) {
   .modal-sheet.session-panel { padding: 12px; }
-  .session-players { --card-gap: 6px; }
-  .session-player { padding: 6px; }
+  .session-players { gap: 6px; --card-padding: 6px; }
   .session-player-name { gap: 3px; font-size: 13px; }
   .standings .player-marker { display: none; }
   .standings thead { font-size: 11px; }
@@ -781,15 +785,27 @@ html, body {
   cursor: default;
 }
 
+/* Leave room for three full boards across on short screens where even
+   two six-guess players may not fit one above the other. */
+@media (max-height: 740px) {
+  .session-players {
+    --tile-size: clamp(14px, calc((100vw - 112px) / 15), 18px);
+    --card-padding: 4px;
+    --tile-gap: 1px;
+    gap: 6px;
+  }
+  .session-player .session-player-name { gap: 3px; font-size: 12px; }
+  .session-player .you { font-size: 10px; }
+  .session-player-outcome { font-size: 11px; margin-bottom: 3px; }
+  .mini-grid { --row-gap: 1px; }
+}
+
 @media (max-height: 640px) {
   .modal-sheet.session-panel { padding: 10px; }
   .session-panel h2 { font-size: 20px; }
   .session-header { margin: 2px 0; }
   .session-note { margin-top: 4px; line-height: 1.2; }
   .session-panel .session-actions, .session-players { margin-top: 7px; }
-  .session-player { padding: 5px; }
-  .session-player-outcome { margin-bottom: 3px; }
-  .mini-grid { --tile-size: 16px; }
   .standings th, .standings td { padding-block: 3px; }
 }
 
@@ -810,7 +826,6 @@ html, body {
   .standings-scroll { max-height: min(70dvh, 300px); }
   .standings .player-marker { display: none; }
   .standings thead { font-size: 11px; }
-  .session-players { --card-gap: 6px; }
 }
 
 @media (max-height: 530px) {
@@ -819,7 +834,7 @@ html, body {
   .round-picker select, .round-picker button { height: 34px; }
   .round-picker button { flex-basis: 32px; }
   .session-panel .session-button { min-height: 34px; }
-  .mini-grid { --row-gap: 1px; --tile-size: 14px; }
+  .session-players { --tile-size: 14px; }
 }
 
 @media (max-width: 549px) and (max-height: 530px) {

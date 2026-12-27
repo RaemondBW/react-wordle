@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { scoreGuess } from './scoring';
 import { MAX_GUESSES, playerOutcome } from './session';
 
@@ -51,14 +51,10 @@ const MiniGrid = ({ guesses, word, showLetters }) => (
   </div>
 );
 
-const boardsAcross = () => {
-  const landscape = window.innerWidth >= 550 && window.innerHeight <= 500;
-  return window.innerWidth >= (landscape ? 720 : 480) ? 3 : 2;
-};
-
 const PlayerBoards = ({ board, online, playerId, iAmDone, archived, initialPlayerId }) => {
   const strip = useRef(null);
-  const [capacity, setCapacity] = useState(boardsAcross);
+  const initialCard = useRef(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
   const { word } = board;
   const players = Object.entries(board.players)
     .map(([id, player]) => ({ id, player, outcome: playerOutcome(player, word) }))
@@ -66,53 +62,85 @@ const PlayerBoards = ({ board, online, playerId, iAmDone, archived, initialPlaye
       || b.player.guesses.length - a.player.guesses.length
       || a.player.name.localeCompare(b.player.name));
 
-  const count = Math.min(capacity, players.length);
-  const last = players.length - count;
-  const [initialIndex] = useState(() =>
-    Math.max(0, Math.min(last, players.findIndex(player => player.id === initialPlayerId))));
-  const [position, setPosition] = useState(initialIndex);
-  const start = Math.min(position, last);
+  const syncEdges = () => {
+    const el = strip.current;
+    const left = el.scrollLeft > 1;
+    const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 1;
+    setEdges(prev => prev.left === left && prev.right === right ? prev : { left, right });
+  };
 
-  useEffect(() => {
-    const resize = () => setCapacity(boardsAcross());
-    window.addEventListener('resize', resize);
-    return () => window.removeEventListener('resize', resize);
-  }, []);
-
-  // Land on the tapped marker without animating through the other boards.
   useLayoutEffect(() => {
     const el = strip.current;
-    if (initialIndex) el.scrollLeft = el.children[initialIndex].offsetLeft;
-  }, [initialIndex]);
+    const cards = Array.from(el.children);
+    // Keep small groups compact. Flex wraps sooner if the screen is shorter
+    // than the preferred columns, leaving extra columns within swipe reach.
+    const layout = () => {
+      const gap = parseFloat(getComputedStyle(el).gap) || 0;
+      const step = cards[0].getBoundingClientRect().width + gap;
+      const columns = Math.max(1, Math.floor((el.clientWidth + gap) / step));
+      const perColumn = Math.ceil(cards.length / columns);
+      let height = 0;
+      let tallest = 0;
+      cards.forEach((card, index) => {
+        height = index % perColumn ? height + gap : 0;
+        height += card.getBoundingClientRect().height;
+        tallest = Math.max(tallest, height);
+      });
+      el.style.maxHeight = Math.ceil(tallest) + 'px';
+      syncEdges();
+    };
+    layout();
+    if (typeof ResizeObserver === 'undefined') return;
+    // Updating the strip's height inside the observer can trigger a resize loop.
+    let frame;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(layout);
+    });
+    observer.observe(el);
+    cards.forEach(card => observer.observe(card));
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [board.players]);
 
-  const syncPosition = () => {
+  const overflow = edges.left || edges.right;
+
+  // Measure after the arrow controls appear, since they can change which
+  // column contains the selected player. Never adjust an ongoing swipe.
+  useLayoutEffect(() => {
     const el = strip.current;
-    const distance = el.scrollWidth - el.clientWidth;
-    const index = distance ? Math.round(el.scrollLeft * last / distance) : 0;
-    setPosition(Math.max(0, Math.min(last, index)));
-  };
-  const move = index => {
+    const card = initialCard.current;
+    if (overflow && card && card.offsetLeft + card.offsetWidth > el.clientWidth) {
+      el.scrollLeft = card.offsetLeft;
+      syncEdges();
+    }
+  }, [overflow]);
+
+  const move = direction => {
     const el = strip.current;
-    const card = el.children[Math.max(0, Math.min(last, index))];
+    const step = el.firstElementChild.getBoundingClientRect().width + (parseFloat(getComputedStyle(el).gap) || 0);
+    const target = { ArrowLeft: el.scrollLeft - step, ArrowRight: el.scrollLeft + step,
+      Home: 0, End: el.scrollWidth }[direction];
     el.scrollTo({
-      left: card.offsetLeft,
+      left: target,
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
     });
   };
   const navigate = event => {
-    const target = { ArrowLeft: start - 1, ArrowRight: start + 1, Home: 0, End: last }[event.key];
-    if (target === undefined) return;
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    move(target);
+    move(event.key);
   };
 
   return (
     <>
       <div className="session-players" ref={strip} role="region" aria-label="Player guesses"
-        style={{ '--boards-across': count }} tabIndex={last ? 0 : undefined}
-        onScroll={syncPosition} onKeyDown={navigate}>
+        tabIndex={overflow ? 0 : undefined} onScroll={syncEdges} onKeyDown={navigate}>
         {players.map(({ id, player, outcome }) => (
-          <div className={`session-player ${id === playerId ? 'me' : ''}`} key={id}>
+          <div className={`session-player ${id === playerId ? 'me' : ''}`} key={id}
+            ref={id === initialPlayerId ? initialCard : undefined}>
             <div className="session-player-name">
               <span className={`player-marker ${archived || online.includes(id) ? '' : 'offline'}`}
                 style={{ backgroundColor: playerColor(id) }}>{playerInitial(player.name)}</span>
@@ -124,11 +152,11 @@ const PlayerBoards = ({ board, online, playerId, iAmDone, archived, initialPlaye
           </div>
         ))}
       </div>
-      {last > 0 &&
+      {overflow &&
         <div className="board-pages">
-          <button aria-label="Previous player" disabled={start === 0} onClick={() => move(start - 1)}>‹</button>
-          <span aria-live="polite">Players {start + 1}–{start + count} of {players.length}</span>
-          <button aria-label="Next player" disabled={start >= last} onClick={() => move(start + 1)}>›</button>
+          <button aria-label="Previous players" disabled={!edges.left} onClick={() => move('ArrowLeft')}>‹</button>
+          <span>{players.length} players</span>
+          <button aria-label="Next players" disabled={!edges.right} onClick={() => move('ArrowRight')}>›</button>
         </div>}
     </>
   );
