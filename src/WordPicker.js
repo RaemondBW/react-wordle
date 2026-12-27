@@ -48,7 +48,7 @@ const PlayGuide = () => (
         </svg>
         <div>
           <h3>Play another round</h3>
-          <p>Finish at your own pace. Join the next round when you’re ready, or revisit guesses in History.</p>
+          <p>Finish at your own pace. Join the next round when you’re ready, or revisit guesses in Players &amp; history.</p>
         </div>
       </li>
     </ol>

@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { EventEmitter } from 'events';
 import Cookies from 'js-cookie';
 import Peer from 'peerjs';
 import App from './App';
-import { encodeResult, mergeRoom, mergeRound, RoomConnection } from './session';
+import { encodeResult, mergeRoom, mergeRound, RoomConnection, sessionStandings } from './session';
 
 jest.mock('peerjs', () => jest.fn());
 Object.defineProperty(window, 'crypto', { value: require('crypto').webcrypto });
@@ -42,7 +42,7 @@ test('a custom game immediately has a shareable address, without a name prompt',
   expect(urlArgs()).toEqual({ word: 'crane', room: expect.stringMatching(/^[a-z0-9]{10}$/), round: '1' });
   expect(Peer).toHaveBeenCalledWith('raemond-wordle-' + urlArgs().room, expect.anything());
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(screen.getByText('Players · 1')).toBeInTheDocument();
+  expect(screen.getByText('Players & history · 1')).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Wordle with Friends' })).toBeInTheDocument();
   expect(document.title).toBe('Wordle with Friends');
 });
@@ -80,8 +80,8 @@ test('a result link imports the player and strips the result from the address', 
   goTo({ room, word: 'crane', round: 1, r: JSON.stringify({ id: 'friend123', n: 'Pat', g: ['crane'] }) });
   render(<App />);
   expect(urlArgs()).toEqual({ word: 'crane', room, round: '1' });
-  click('Players · 2');
-  expect(screen.getByText('Pat')).toBeInTheDocument();
+  click('Players & history · 2');
+  expect(screen.getByRole('rowheader', { name: /Pat/ })).toBeInTheDocument();
   expect(screen.getByText('Solved in 1')).toBeInTheDocument();
 });
 
@@ -89,6 +89,7 @@ const connectFriend = () => {
   const peer = Peer.mock.results[0].value;
   const conn = Object.assign(new EventEmitter(), { peer: 'other', open: true, send: jest.fn(), close: jest.fn() });
   act(() => {
+    peer.open = true;
     peer.emit('open');
     peer.emit('connection', conn);
     conn.emit('open');
@@ -118,7 +119,7 @@ test('a player can finish their original word and join the existing next round w
   expect(board()).toHaveTextContent(/CR$/);
   expect(screen.getByRole('status')).toHaveTextContent('Round 1 · Round 2 ready');
   expect(screen.queryByRole('button', { name: 'History' })).toBeNull();
-  click('Players · 2');
+  click('Players & history · 2');
   expect(screen.queryByRole('group', { name: 'CRANE' })).toBeNull();
   click('Close');
   for (const key of ['A', 'N', 'E', 'ENTER']) click(key);
@@ -134,7 +135,8 @@ test('a player can finish their original word and join the existing next round w
   expect(savedRoom().word).toBe('apple');
   expect(urlArgs()).toEqual({ word: 'crane', room, round: '1' });
   expect(Peer).toHaveBeenCalledTimes(1);
-  click('History');
+  click(/Players & history/);
+  click('Previous round');
   expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
   expect(screen.getByRole('group', { name: 'SLATE' })).toBeInTheDocument();
 });
@@ -152,9 +154,12 @@ test('a first draft survives a round change and a reload restores the unfinished
   render(<App />);
   expect(board()).toHaveTextContent(/^SLATE$/);
   click('Join round 2');
-  click('History');
-  expect(screen.getAllByRole('option')).toHaveLength(1);
-  expect(screen.getByRole('option')).toHaveTextContent('Round 1 · CRANE');
+  click(/Players & history/);
+  click('Previous round');
+  expect(screen.getAllByRole('option')).toHaveLength(2);
+  expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'Round 2 · Current' })).toBeInTheDocument();
+  expect(screen.queryByText(/APPLE|PEACH/)).toBeNull();
   click('Back to game');
   for (const key of ['A', 'P', 'P', 'L', 'E', 'ENTER']) click(key);
   expect(savedRoom().history[0].players[playerId].guesses).toEqual(['apple']);
@@ -272,7 +277,7 @@ test('a stalled join can be retried from the board or Players without leaving th
   expect(first.destroy).toHaveBeenCalled();
   const second = Peer.mock.results[1].value;
   act(() => second.emit('error', { type: 'network' }));
-  click('Players · 1');
+  click('Players & history · 1');
   expect(screen.getByText('Reconnecting…')).toBeInTheDocument();
   click('Reconnect');
   const third = Peer.mock.results[2].value;
@@ -374,7 +379,8 @@ test.each([
   view.unmount();
   render(<App />);
   click('A');
-  click('History');
+  click(/Players & history/);
+  click('Previous round');
   expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
   expect(screen.getByRole('group', { name: 'BREAD' })).toBeInTheDocument();
   expect(screen.getByText('Unfinished · 1/6')).toBeInTheDocument();
@@ -406,13 +412,14 @@ test('a shared result from a later round opens on the original link and keeps bo
   goTo({ room, word: 'crane', round: 1, r: encodeResult('friend123', later) });
   render(<App />);
   expect(urlArgs()).toEqual({ room, word: 'crane', round: '1' });
-  click('Players · 2');
+  click('Players & history · 2');
   expect(screen.getByText('Solved in 2')).toBeInTheDocument();
   expect(screen.queryByRole('group', { name: 'APPLE' })).toBeNull();
   click('Close');
-  click('History');
+  click(/Players & history/);
+  click('Previous round');
   expect(screen.getByRole('option', { name: 'Round 1 · CRANE' })).toBeInTheDocument();
-  expect(screen.queryByText('Pat')).toBeNull();
+  expect(screen.getByText('No guesses were submitted this round.')).toBeInTheDocument();
 });
 
 test('the board invite copies the original URL in a later solo round without losing a draft', async () => {
@@ -471,13 +478,13 @@ test('new invitees enter a name before connecting and keep it across rounds, rel
   expect(board()).toHaveTextContent(/^$/);
   click('New game');
   click('Pick a random word');
-  click('Players · 1');
-  expect(screen.getByText('Jamie')).toBeInTheDocument();
+  click('Players & history · 1');
+  expect(screen.getByRole('rowheader', { name: /Jamie/ })).toBeInTheDocument();
   unmount();
 
   const { unmount: closeRoom } = render(<App />);
   expect(board()).toBeInTheDocument();
-  click('Players · 1');
+  click('Players & history · 1');
   click('Change name');
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Pat' } });
   click('Save name');
@@ -485,8 +492,8 @@ test('new invitees enter a name before connecting and keep it across rounds, rel
 
   goTo({ room: 'anotherroom', word: 'apple', round: 1 });
   render(<App />);
-  click('Players · 1');
-  expect(screen.getByText('Pat')).toBeInTheDocument();
+  click('Players & history · 1');
+  expect(screen.getByRole('rowheader', { name: /Pat/ })).toBeInTheDocument();
 });
 
 test('the first join preserves a result link until the name is submitted', () => {
@@ -497,7 +504,64 @@ test('the first join preserves a result link until the name is submitted', () =>
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Sam' } });
   click('Join game');
   expect(urlArgs().r).toBeUndefined();
-  click('Players · 2');
-  expect(screen.getByText('Pat')).toBeInTheDocument();
-  expect(screen.getByText('Sam')).toBeInTheDocument();
+  click('Players & history · 2');
+  expect(screen.getByRole('rowheader', { name: /Pat/ })).toBeInTheDocument();
+  expect(screen.getByRole('rowheader', { name: /Sam/ })).toBeInTheDocument();
+});
+
+test('standings combine completed rounds by player ID, share ties and leave unfinished players unranked', () => {
+  const session = {
+    round: 2, word: 'apple', players: {
+      [playerId]: { name: 'Sam', guesses: ['crane', 'apple'] },
+      friend123: { name: 'Pat', guesses: ['slate', 'crane', 'peach', 'apple'] },
+      guest1234: { name: 'Sam', guesses: ['charm'] },
+    },
+    history: [{ round: 1, word: 'crane', players: {
+      [playerId]: { name: 'Old name', guesses: ['slate', 'apple', 'mango', 'raise', 'peach', 'charm'] },
+      friend123: { name: 'Pat', guesses: ['apple'] },
+      absent123: { name: 'Jo', guesses: ['apple', 'slate', 'raise', 'peach', 'crane'] },
+    } }],
+  };
+  expect(sessionStandings(session)).toMatchObject([
+    { id: 'friend123', rank: 1, average: 4, wins: 1, rounds: 1 },
+    { id: playerId, name: 'Sam', rank: 1, average: 4, wins: 1, rounds: 2 },
+    { id: 'absent123', rank: 3, average: 5, wins: 1, rounds: 1 },
+    { id: 'guest1234', rank: null, average: null, wins: 0, rounds: 0 },
+  ]);
+});
+
+test('one panel keeps session standings and selected guesses in sync when a late result arrives', () => {
+  goTo({ room, word: 'crane', round: 1 });
+  const first = { ...current, players: {
+    [playerId]: { name: 'Sam', guesses: ['slate', 'crane'] },
+    friend123: { name: 'Pat', guesses: ['apple'] },
+  } };
+  const second = { ...laterRound, history: [first], players: {
+    friend123: { name: 'Pat', guesses: ['apple'] },
+    [playerId]: { name: 'Sam', guesses: ['peach'] },
+  } };
+  localStorage.setItem('wordle-room-' + room, JSON.stringify(second));
+  render(<App />);
+  const receive = connectFriend();
+  click('Players & history · 2');
+  const dialog = screen.getByRole('dialog', { name: 'Players & history' });
+  const table = within(dialog).getByRole('table', { name: 'Session leaderboard' });
+  const rows = () => within(table).getAllByRole('row').slice(1);
+  expect(rows()[0]).toHaveTextContent(/Pat.*1\.00/);
+  expect(rows()[1]).toHaveTextContent(/Sam.*2\.00/);
+  expect(dialog).not.toHaveTextContent('APPLE');
+  click('Previous round');
+  expect(screen.getByRole('group', { name: 'CRANE' })).toBeInTheDocument();
+  receive({ ...first, players: {
+    friend123: { name: 'Pat', guesses: ['apple', 'peach', 'raise', 'crane'] },
+  } });
+  expect(rows()[0]).toHaveTextContent(/Sam.*2\.00/);
+  expect(rows()[1]).toHaveTextContent(/Pat.*2\.50/);
+  expect(screen.getByRole('combobox')).toHaveValue('1');
+  expect(screen.getAllByRole('group', { name: 'CRANE' })).toHaveLength(2);
+  click('Next round');
+  expect(screen.getByRole('combobox')).toHaveValue('2');
+  expect(dialog).not.toHaveTextContent('APPLE');
+  expect(screen.getByRole('button', { name: 'Share my result' })).toBeDisabled();
+  expect(rows()[1]).toHaveTextContent(/Pat.*2\.50/);
 });

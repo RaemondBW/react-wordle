@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Cookies from 'js-cookie';
 import Peer from 'peerjs';
 
@@ -30,6 +30,37 @@ export const playerOutcome = (player, word) => {
   if (solvedAt !== -1) return { done: true, solved: true, score: solvedAt + 1 };
   if (player.guesses.length >= MAX_GUESSES) return { done: true, solved: false, score: MAX_GUESSES + 1 };
   return { done: false, solved: false, score: MAX_GUESSES + 2 };
+};
+
+// Include every player in the room, even if they're on a different board.
+// Only return totals to the UI so catching up never exposes future words.
+export const sessionStandings = (session) => {
+  const totals = new Map();
+  for (const board of [session, ...(session.history || [])]) {
+    for (const [id, player] of Object.entries(board.players)) {
+      // Newest round first, so a rename keeps the player's earlier scores.
+      if (!totals.has(id)) {
+        totals.set(id, { id, name: player.name, rounds: 0, wins: 0, guesses: 0 });
+      }
+      const outcome = playerOutcome(player, board.word);
+      if (!outcome.done) continue;
+      const stats = totals.get(id);
+      stats.rounds++;
+      if (outcome.solved) stats.wins++;
+      stats.guesses += outcome.solved ? outcome.score : MAX_GUESSES;
+    }
+  }
+
+  const sorted = Array.from(totals.values(), stats => ({
+    ...stats, average: stats.rounds ? stats.guesses / stats.rounds : null,
+  })).sort((a, b) => (a.average ?? Infinity) - (b.average ?? Infinity)
+    || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+
+  let rank = null;
+  return sorted.map((stats, index) => {
+    if (stats.average !== sorted[index - 1]?.average) rank = index + 1;
+    return { ...stats, rank: stats.rounds ? rank : null };
+  });
 };
 
 const storage = {
@@ -527,6 +558,7 @@ export const useRoomSession = (game, playerId, initialName) => {
   const [state, setState] = useState(() =>
     loadBoard(game, playerId, initialName || `Guest ${playerId.slice(-4).toUpperCase()}`));
   const { session, playingRound, draft } = state;
+  const standings = useMemo(() => sessionStandings(session), [session]);
   const board = boardFor(session, playingRound);
   const name = session.players[playerId].name;
   // Empty entries are omitted from shared history, including when someone
@@ -655,7 +687,7 @@ export const useRoomSession = (game, playerId, initialName) => {
   } : session;
   const offset = (history[history.length - 1] || session).round === 0 ? 1 : 0;
   return {
-    session: visible, status, online, rename, submit, startRound, draft, setDraft,
+    session: visible, standings, status, online, rename, submit, startRound, draft, setDraft,
     reconnect: () => connectionRef.current?.reconnect(),
     roundNumber: board.round + offset, nextRound: next ? next.round + offset : null, joinNext,
   };

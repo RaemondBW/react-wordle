@@ -51,7 +51,7 @@ const MiniGrid = ({ guesses, word, showLetters }) => (
   </div>
 );
 
-const PlayerBoards = ({ board, online, playerId, iAmDone, onRename, archived = false }) => {
+const PlayerBoards = ({ board, online, playerId, iAmDone, archived }) => {
   const { word } = board;
   const players = Object.entries(board.players)
     .map(([id, player]) => ({ id, player, outcome: playerOutcome(player, word) }))
@@ -71,39 +71,56 @@ const PlayerBoards = ({ board, online, playerId, iAmDone, onRename, archived = f
           </div>
           <div className="session-player-outcome">{outcomeText(player, outcome, archived)}</div>
           <MiniGrid guesses={player.guesses} word={word} showLetters={archived || iAmDone || id === playerId} />
-          {!archived && id === playerId && <button className="rename" onClick={onRename}>Change name</button>}
         </div>
       ))}
     </div>
   );
 };
 
-export const HistoryModal = ({ history, playerId, onClose }) => {
-  const [selected, setSelected] = useState(history[0].round);
-  const board = history.find(item => item.round === selected) || history[0];
-  const offset = history[history.length - 1].round === 0 ? 1 : 0;
-  return (
-    <div className="modal-backdrop" onClick={event => event.target === event.currentTarget && onClose()}>
-      <div className="modal-sheet round-history" role="dialog" aria-modal="true" aria-label="Round history">
-        <button className="modal-close" aria-label="Close" onClick={onClose}>×</button>
-        <h2>Round history</h2>
-        <select autoFocus aria-label="Previous round" value={board.round}
-          onChange={event => setSelected(Number(event.target.value))}>
-          {history.map(item => (
-            <option key={item.round} value={item.round}>Round {item.round + offset} · {item.word.toUpperCase()}</option>
-          ))}
-        </select>
-        {Object.keys(board.players).length
-          ? <PlayerBoards board={board} playerId={playerId} archived />
-          : <p>No guesses were submitted this round.</p>}
-        <button className="session-button" onClick={onClose}>Back to game</button>
-      </div>
-    </div>
-  );
-};
+const Standings = ({ standings, playerId, online }) => (
+  <>
+    <table className="standings" aria-label="Session leaderboard">
+      <thead>
+        <tr>
+          <th scope="col" aria-label="Rank">#</th>
+          <th scope="col">Player</th>
+          <th scope="col">Wins</th>
+          <th scope="col">Played</th>
+          <th scope="col">Avg. guesses</th>
+        </tr>
+      </thead>
+      <tbody>
+        {standings.map(({ id, name, rank, wins, rounds, average }) => (
+          <tr key={id} className={rank === 1 ? 'leader' : ''}>
+            <td>{rank ?? '–'}</td>
+            <th scope="row">
+              <div className="session-player-name">
+                <span aria-hidden="true" className={`player-marker ${online.includes(id) ? '' : 'offline'}`}
+                  style={{ backgroundColor: playerColor(id) }}>{playerInitial(name)}</span>
+                <span className="player-name-text" title={name}>{name || 'Someone'}</span>
+                {id === playerId && <span className="you">(you)</span>}
+              </div>
+            </th>
+            <td>{wins}</td>
+            <td>{rounds}</td>
+            <td>{average === null ? '–' : average.toFixed(2)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    <p className="session-note">Lowest average leads. Only finished rounds count, with {MAX_GUESSES} guesses for a loss.</p>
+  </>
+);
 
-const SessionPanel = ({ session, status, onReconnect, online, playerId, iAmDone, onInvite, onShareResult, onRename }) => {
+const SessionPanel = ({ session, standings, roundNumber, status, onReconnect, online, playerId,
+  iAmDone, onInvite, onShareResult, onRename, onClose }) => {
   const [flash, setFlash] = useState('');
+  const [selected, setSelected] = useState(session.round);
+  const boards = [session, ...(session.history || [])];
+  const index = Math.max(0, boards.findIndex(board => board.round === selected));
+  const board = boards[index];
+  const archived = index > 0;
+  const offset = roundNumber - session.round;
 
   const run = async (action) => {
     const message = await action();
@@ -114,37 +131,60 @@ const SessionPanel = ({ session, status, onReconnect, online, playerId, iAmDone,
   };
 
   return (
-    <div className="session-panel">
+    <>
+      <h2 id="session-title">Players &amp; history</h2>
       <div className="session-header">
-        <b>Playing with friends</b>
         <span className={`session-status ${status}`}>
           <span className="dot" />{statusText(status, online.length)}
           {status !== 'connected' &&
             <button type="button" className="reconnect" onClick={onReconnect}>Reconnect</button>}
         </span>
+        <button className="rename" onClick={onRename}>Change name</button>
       </div>
+      <Standings standings={standings} playerId={playerId} online={online} />
+
+      <div className="round-picker">
+        <button aria-label="Previous round" disabled={index === boards.length - 1}
+          onClick={() => setSelected(boards[index + 1].round)}>‹</button>
+        <select aria-label="View round" value={board.round} onChange={event => setSelected(Number(event.target.value))}>
+          {boards.map(item => (
+            <option key={item.round} value={item.round}>
+              Round {item.round + offset} · {item === session ? 'Current' : item.word.toUpperCase()}
+            </option>
+          ))}
+        </select>
+        <button aria-label="Next round" disabled={!archived}
+          onClick={() => setSelected(boards[index - 1].round)}>›</button>
+      </div>
+      {Object.keys(board.players).length
+        ? <PlayerBoards board={board} playerId={playerId} online={online} iAmDone={iAmDone} archived={archived} />
+        : <p className="session-note">No guesses were submitted this round.</p>}
+      {!archived && !iAmDone && Object.keys(board.players).length > 1 &&
+        <p className="session-note">Other players’ letters show up once you finish.</p>}
 
       <div className="session-actions">
-        <button className="session-button" onClick={() => run(onInvite)}>Invite friends</button>
-        <button className="session-button" disabled={!iAmDone} onClick={() => run(onShareResult)}
-          title={iAmDone ? '' : 'Finish your game first'}>
-          Share my result
-        </button>
+        {archived ? (
+          <button className="session-button" onClick={onClose}>Back to game</button>
+        ) : (
+          <>
+            <button className="session-button" onClick={() => run(onInvite)}>Invite friends</button>
+            <button className="session-button" disabled={!iAmDone} onClick={() => run(onShareResult)}
+              title={iAmDone ? '' : 'Finish your game first'}>
+              Share my result
+            </button>
+          </>
+        )}
       </div>
-      {flash && <div className="session-flash">{flash}</div>}
-
-      <PlayerBoards board={session} online={online} playerId={playerId} iAmDone={iAmDone} onRename={onRename} />
-      {!iAmDone && Object.keys(session.players).length > 1 &&
-        <div className="session-note">Other players' letters show up once you finish.</div>}
-    </div>
+      {flash && <div className="session-flash" role="status">{flash}</div>}
+    </>
   );
 };
 
 export const SessionModal = ({ onClose, ...props }) => (
-  <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-    <div className="modal-sheet" role="dialog" aria-modal="true" aria-label="Playing with friends">
-      <button className="modal-close" aria-label="Close" onClick={onClose}>×</button>
-      <SessionPanel {...props} />
+  <div className="modal-backdrop" onClick={event => event.target === event.currentTarget && onClose()}>
+    <div className="modal-sheet session-panel" role="dialog" aria-modal="true" aria-labelledby="session-title">
+      <button autoFocus className="modal-close" aria-label="Close" onClick={onClose}>×</button>
+      <SessionPanel {...props} onClose={onClose} />
     </div>
   </div>
 );
@@ -168,7 +208,7 @@ export const NamePrompt = ({ initialName = '', onSubmit, onCancel }) => {
       ) : (
         <>
           <button type="submit" className="pick-action create-game" disabled={!name.trim()}>Join game</button>
-          <p className="pick-hint">You can change your name later in Players.</p>
+          <p className="pick-hint">You can change your name later in Players &amp; history.</p>
         </>
       )}
     </form>

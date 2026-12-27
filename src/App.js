@@ -4,7 +4,7 @@ import WordPicker, { GameTitle, randomAnswer } from './WordPicker';
 import React, { useState, useEffect} from 'react';
 import wordleAnswers from './wordleAnswers.json';
 import { scoreGuess } from './scoring';
-import { SessionModal, HistoryModal, NamePrompt, playerColor, playerInitial, markerRow } from './SessionPanel';
+import { SessionModal, NamePrompt, playerColor, playerInitial, markerRow } from './SessionPanel';
 import {
   useRoomSession, newRoomId, isValidRoomId, getPlayerId, isWord, isRound,
   encodeResult, decodeResult, getSavedName, saveName, playerOutcome, MAX_GUESSES as numberOfGuesses,
@@ -197,7 +197,7 @@ const Keyboard = ({ handleKeyPress, letterColors}) => {
   );
 };
 
-const WordleGame = ({ sessionUrl, playerId, session, status, online, reconnect,
+const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, reconnect,
   rename, submit, startRound, isValidWord, notice, draft, setDraft, roundNumber, nextRound, joinNext }) => {
   const { word } = session;
   const { name, guesses: submittedGuesses } = session.players[playerId];
@@ -209,7 +209,7 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online, reconnect,
   const picking = pickerOpen && !nextRound;
   const [revealingRow, setRevealingRow] = useState(null);
   const [namePromptOpen, setNamePromptOpen] = useState(false);
-  const [panel, setPanel] = useState(null);
+  const [panelOpen, setPanelOpen] = useState(false);
   // Keep the usual invite hint during a short handshake. A longer wait
   // offers the same retry as Players, without navigating away from a guess.
   const [showRetry, setShowRetry] = useState(false);
@@ -239,7 +239,7 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online, reconnect,
   // Drop focus from whatever opened the modal, or typing on a real keyboard
   // would be ignored (and Enter would just reopen it).
   const closePanel = () => {
-    setPanel(null);
+    setPanelOpen(false);
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   };
 
@@ -288,7 +288,7 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online, reconnect,
   );
 
   const handleKeyPress = (letter) => {
-    if (outcome.done || isRevealing || namePromptOpen || panel || picking) return;
+    if (outcome.done || isRevealing || namePromptOpen || panelOpen || picking) return;
     setInvalidGuess(false);
     if (letter === '⌫') {
       setDraft(draft.slice(0, -1));
@@ -317,7 +317,7 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online, reconnect,
       if (e.target instanceof Element && e.target.closest('input, textarea')) {
         return;
       }
-      if (panel) {
+      if (panelOpen) {
         if (e.key === 'Escape') closePanel();
         return;
       }
@@ -355,12 +355,12 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online, reconnect,
     <div className="game">
       <header className="game-header">
         <GameTitle />
-        <InviteFriends onInvite={handleInvite} onReconnect={showRetry && !connected && !panel ? retry : null}
+        <InviteFriends onInvite={handleInvite} onReconnect={showRetry && !connected && !panelOpen ? retry : null}
           announcement={nextRound ? `Round ${roundNumber} · Round ${nextRound} ready` : announcement} />
       </header>
       <WordleBoard word={word} previousGuesses={previousGuesses} guessIndex={guessIndex}
         invalidGuess={invalidGuess} revealingRow={revealingRow}
-        markers={rowMarkers} onMarkerClick={() => setPanel('players')}/>
+        markers={rowMarkers} onMarkerClick={() => setPanelOpen(true)}/>
       {finished ? (
         <section className="round-finish" aria-label="Round complete">
           <h2>{outcome.solved ? `Solved in ${outcome.score}!` : `The word was ${word.toUpperCase()}`}</h2>
@@ -370,13 +370,12 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online, reconnect,
           {!nextRound && online.length > 1 && <p>Friends can finish this word and join when they’re ready.</p>}
         </section>
       ) : <Keyboard handleKeyPress={handleKeyPress} letterColors={keyboardLetterColors}/>}
-      {panel === 'history' &&
-        <HistoryModal history={session.history} playerId={playerId} onClose={closePanel} />
-      }
-      {panel === 'players' &&
+      {panelOpen &&
         <SessionModal
           onClose={closePanel}
           session={session}
+          standings={standings}
+          roundNumber={roundNumber}
           status={status}
           onReconnect={retry}
           online={online}
@@ -393,12 +392,9 @@ const WordleGame = ({ sessionUrl, playerId, session, status, online, reconnect,
             Join round {nextRound} <span aria-hidden="true">→</span>
           </button>
           : <button className="button-text new-game-button" onClick={() => setPickerOpen(true)}>New game</button>}
-        {session.history?.length > 0 &&
-          <button className="button-text new-game-button" onClick={() => setPanel('history')}>History</button>
-        }
-        <button className="button-text new-game-button players-button" onClick={() => setPanel('players')}>
+        <button className="button-text new-game-button players-button" onClick={() => setPanelOpen(true)}>
           <span className={`dot ${status === 'connected' ? 'online' : 'waiting'}`} />
-          <b>Players · {Object.keys(session.players).length}</b>
+          <b>Players &amp; history · {standings.length}</b>
         </button>
       </div>
       {namePromptOpen &&
