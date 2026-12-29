@@ -16,6 +16,8 @@ import Peer from 'peerjs';
 
 const PEER_PREFIX = 'raemond-wordle-';
 export const MAX_GUESSES = 6;
+export const LOSS_SCORE = MAX_GUESSES + 1;
+const ROUND_COUNTDOWN_MS = 3000;
 const MAX_NAME_LENGTH = 20;
 
 const HEARTBEAT_MS = 4000;
@@ -28,7 +30,7 @@ export const isRound = (round) => Number.isSafeInteger(round) && round >= 0 && r
 export const playerOutcome = (player, word) => {
   const solvedAt = player.guesses.indexOf(word);
   if (solvedAt !== -1) return { done: true, solved: true, score: solvedAt + 1 };
-  if (player.guesses.length >= MAX_GUESSES) return { done: true, solved: false, score: MAX_GUESSES + 1 };
+  if (player.guesses.length >= MAX_GUESSES) return { done: true, solved: false, score: LOSS_SCORE };
   return { done: false, solved: false, score: MAX_GUESSES + 2 };
 };
 
@@ -47,7 +49,7 @@ export const sessionStandings = (session) => {
       const stats = totals.get(id);
       stats.rounds++;
       if (outcome.solved) stats.wins++;
-      stats.guesses += outcome.solved ? outcome.score : MAX_GUESSES;
+      stats.guesses += outcome.score;
     }
   }
 
@@ -161,7 +163,13 @@ export const mergeRound = (current, incoming) => {
     return mergeSessions(current, cleanSession(incoming));
   }
   if (round < current.round || (round === current.round && word < current.word)) return current;
-  return { word, round, startedBy: cleanName(incoming.startedBy), ...cleanSession(incoming) };
+  // Only the first packet for a board sets the deadline. Relays, reloads and
+  // late arrivals share it, and a fast peer clock can't stall a player.
+  const next = { word, round, startedBy: cleanName(incoming.startedBy), ...cleanSession(incoming) };
+  if (Number.isSafeInteger(incoming.opensAt)) {
+    next.opensAt = Math.min(incoming.opensAt, Date.now() + ROUND_COUNTDOWN_MS);
+  }
+  return next;
 };
 
 // Keep the latest board live. Older packets (including a player's last
@@ -234,7 +242,12 @@ const loadBoard = ({ room, word, round, result, invited }, playerId, name) => {
   const resume = session.history?.find(board => board.round === saved);
   const fresh = invited && (!stored || stored.playingRound === null)
     && !result && !session.players[playerId].guesses.length;
-  return { session, playingRound: fresh ? null : resume?.round ?? session.round, draft: '' };
+  return {
+    session,
+    playingRound: fresh ? null : resume?.round ?? session.round,
+    returnRound: resume && isRound(stored?.returnRound) ? stored.returnRound : null,
+    drafts: parseJson(storage.get(`wordle-drafts-${room}-${playerId}`)) || {},
+  };
 };
 
 const withPlayer = (session, id, name, guesses = session.players[id]?.guesses || []) => {
@@ -551,7 +564,7 @@ export const useRoomSession = (game, playerId, initialName) => {
   const { room } = game;
   const [state, setState] = useState(() =>
     loadBoard(game, playerId, initialName || `Guest ${playerId.slice(-4).toUpperCase()}`));
-  const { session, playingRound, draft } = state;
+  const { session, playingRound, returnRound, drafts } = state;
   const standings = useMemo(() => sessionStandings(session), [session]);
   const board = boardFor(session, playingRound);
   const name = session.players[playerId].name;
@@ -574,10 +587,7 @@ export const useRoomSession = (game, playerId, initialName) => {
       if (next === previous && !joining) return current;
       const finished = current.playingRound === previous.round && playerOutcome(player, previous.word).done;
       const playingRound = joining || finished ? next.round : current.playingRound;
-      const before = boardFor(previous, current.playingRound);
-      const after = boardFor(next, playingRound);
-      const sameBoard = before.round === after.round && before.word === after.word;
-      return { session: next, playingRound, draft: sameBoard ? current.draft : '' };
+      return { ...current, session: next, playingRound };
     });
   }, [playerId]);
 
@@ -593,15 +603,27 @@ export const useRoomSession = (game, playerId, initialName) => {
   };
 
   const startRound = (word) => {
+    const opensAt = Date.now() + ROUND_COUNTDOWN_MS;
     setState(current => {
       if (current.session.round !== board.round || current.session.word !== board.word) return current;
       const round = board.round + 1;
-      const next = mergeRoom(current.session, { word, round, startedBy: name, players: {} });
-      return { session: withPlayer(next, playerId, name), playingRound: round, draft: '' };
+      const next = mergeRoom(current.session, { word, round, startedBy: name, opensAt, players: {} });
+      return { ...current, session: withPlayer(next, playerId, name), playingRound: round };
     });
   };
 
-  const setDraft = value => setState(current => ({ ...current, playingRound: board.round, draft: value }));
+  // A partial guess belongs to one board and attempt. Keep it out of the
+  // shared session, even when switching boards or reloading mid-word.
+  const key = boardKey(room, board);
+  const draftKey = `${key}-${guesses.length}`;
+  const draft = typeof drafts[draftKey] === 'string' ? drafts[draftKey] : '';
+  const setDraft = value => setState(current => ({
+    ...current, playingRound: board.round, drafts: { ...current.drafts, [draftKey]: value },
+  }));
+
+  useEffect(() => {
+    storage.set(`wordle-drafts-${room}-${playerId}`, JSON.stringify(drafts));
+  }, [room, playerId, drafts]);
 
   const submit = (guess) => {
     setState(current => {
@@ -610,11 +632,12 @@ export const useRoomSession = (game, playerId, initialName) => {
       if (target.round !== board.round || target.word !== board.word
           || player.guesses.length !== guesses.length || playerOutcome(player, target.word).done) return current;
       const updated = withPlayer(target, playerId, name, [...player.guesses, guess]);
-      return { session: updateBoard(current.session, updated), playingRound: target.round, draft: '' };
+      const drafts = { ...current.drafts };
+      delete drafts[draftKey];
+      return { ...current, session: updateBoard(current.session, updated), playingRound: target.round, drafts };
     });
   };
 
-  const key = boardKey(room, board);
   useEffect(() => {
     if (!guesses.length) return;
     const json = JSON.stringify(guesses);
@@ -623,8 +646,8 @@ export const useRoomSession = (game, playerId, initialName) => {
   }, [guesses, key]);
 
   useEffect(() => {
-    storage.set(`wordle-room-${room}`, JSON.stringify({ ...session, playingRound }));
-  }, [room, session, playingRound]);
+    storage.set(`wordle-room-${room}`, JSON.stringify({ ...session, playingRound, returnRound }));
+  }, [room, session, playingRound, returnRound]);
 
   useEffect(() => {
     // New connections always get the full history in their handshake.
@@ -674,8 +697,18 @@ export const useRoomSession = (game, playerId, initialName) => {
   // neither the current answer nor any upcoming words appear in History.
   const history = session.history || [];
   const index = behind ? history.indexOf(board) : -1;
-  const next = behind && (history[index - 1] || session);
-  const joinNext = () => setState(current => ({ ...current, playingRound: next.round, draft: '' }));
+  // A trip back through history should lead directly to the board we left,
+  // even when friends start more rounds while we're catching up.
+  const returning = behind && returnRound > board.round;
+  const next = behind && (returning ? boardFor(session, returnRound) : history[index - 1] || session);
+  const joinNext = () => setState(current => ({ ...current, playingRound: next.round, returnRound: null }));
+  const resumeRound = round => setState(current => {
+    const target = current.session.history?.find(item => item.round === round);
+    if (!target || target.round >= board.round) return current;
+    const player = target.players[playerId];
+    if (player && playerOutcome(player, target.word).done) return current;
+    return { ...current, playingRound: round, returnRound: current.returnRound ?? board.round };
+  });
   const visible = behind ? {
     ...board, history: history.slice(index + 1), players: { ...board.players, [playerId]: mine },
   } : session;
@@ -683,6 +716,7 @@ export const useRoomSession = (game, playerId, initialName) => {
   return {
     session: visible, standings, status, online, rename, submit, startRound, draft, setDraft,
     reconnect: () => connectionRef.current?.reconnect(),
-    roundNumber: board.round + offset, nextRound: next ? next.round + offset : null, joinNext,
+    roundStart: { number: session.round + offset, name: session.startedBy, opensAt: session.opensAt },
+    roundNumber: board.round + offset, nextRound: next ? next.round + offset : null, joinNext, returning, resumeRound,
   };
 };

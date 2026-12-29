@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { scoreGuess } from './scoring';
-import { MAX_GUESSES, playerOutcome } from './session';
+import { LOSS_SCORE, MAX_GUESSES, playerOutcome } from './session';
 
 // A stable colour per player, so their marker on the board and their card match.
 const PLAYER_COLORS = ['#3b7dd8', '#d0533a', '#8a4fc7', '#1f9c8f', '#d18b1f', '#c2417f', '#5a6b7d', '#6b8e23'];
@@ -148,7 +148,7 @@ const PlayerBoards = ({ board, online, playerId, iAmDone, archived, initialPlaye
               {id === playerId && <span className="you">(you)</span>}
             </div>
             <div className="session-player-outcome">{outcomeText(player, outcome, archived)}</div>
-            <MiniGrid guesses={player.guesses} word={word} showLetters={archived || iAmDone || id === playerId} />
+            <MiniGrid guesses={player.guesses} word={word} showLetters={iAmDone || id === playerId} />
           </div>
         ))}
       </div>
@@ -175,7 +175,7 @@ const Standings = ({ standings, playerId, online }) => (
         </tr>
       </thead>
       <tbody>
-        {standings.map(({ id, name, rank, wins, rounds, average }) => (
+        {standings.map(({ id, name, rank, wins, rounds, guesses }) => (
           <tr key={id} className={rank === 1 ? 'leader' : ''}>
             <td>{rank ?? '–'}</td>
             <th scope="row">
@@ -188,7 +188,7 @@ const Standings = ({ standings, playerId, online }) => (
             </th>
             <td>{wins}</td>
             <td>{rounds}</td>
-            <td>{average === null ? '–' : average.toFixed(2)}</td>
+            <td>{rounds ? (Math.round(guesses * 100 / rounds) / 100).toFixed(2) : '–'}</td>
           </tr>
         ))}
       </tbody>
@@ -223,14 +223,22 @@ const SessionTabs = ({ active, onSelect }) => {
 };
 
 const SessionPanel = ({ initialPlayerId, session, standings, roundNumber, status, onReconnect, online, playerId,
-  iAmDone, onInvite, onRename, onClose }) => {
+  iAmDone, onResume, onInvite, onRename, onClose }) => {
   const [tab, setTab] = useState(initialPlayerId ? 'history' : 'leaderboard');
   const historyOpen = tab === 'history';
   const [flash, setFlash] = useState('');
   const [selected, setSelected] = useState(session.round);
-  const boards = [session, ...(session.history || [])];
-  const index = Math.max(0, boards.findIndex(board => board.round === selected));
-  const board = boards[index];
+  // Finishing one round never unlocks another round's answer or guesses.
+  const boards = [session, ...(session.history || [])].map(board => {
+    const mine = board.players[playerId];
+    const started = !!mine?.guesses.length;
+    const done = board === session ? iAmDone : started && playerOutcome(mine, board.word).done;
+    const label = board === session ? 'Current' : done ? board.word.toUpperCase()
+      : started ? 'Unfinished' : 'Not started';
+    return { board, done, started, label };
+  });
+  const index = Math.max(0, boards.findIndex(item => item.board.round === selected));
+  const { board, done, started } = boards[index];
   const archived = index > 0;
   const offset = roundNumber - session.round;
 
@@ -260,33 +268,37 @@ const SessionPanel = ({ initialPlayerId, session, standings, roundNumber, status
         <div className="session-summary" id="leaderboard-panel" role="tabpanel"
           aria-labelledby="leaderboard-tab" aria-hidden={historyOpen}>
           <Standings standings={standings} playerId={playerId} online={online} />
-          <p className="session-note">Lowest average leads. Only finished rounds count, with {MAX_GUESSES} guesses for a loss.</p>
+          <p className="session-note">Lowest average leads. Only finished rounds count. A loss counts as {LOSS_SCORE} guesses.</p>
         </div>
         <div className="round-details" id="history-panel" role="tabpanel"
           aria-labelledby="history-tab" aria-hidden={!historyOpen}>
           <div className="round-picker">
             <button aria-label="Previous round" disabled={index === boards.length - 1}
-              onClick={() => setSelected(boards[index + 1].round)}>‹</button>
+              onClick={() => setSelected(boards[index + 1].board.round)}>‹</button>
             <select aria-label="View round" value={board.round} onChange={event => setSelected(Number(event.target.value))}>
-              {boards.map(item => (
+              {boards.map(({ board: item, label }) => (
                 <option key={item.round} value={item.round}>
-                  Round {item.round + offset} · {item === session ? 'Current' : item.word.toUpperCase()}
+                  Round {item.round + offset} · {label}
                 </option>
               ))}
             </select>
             <button aria-label="Next round" disabled={!archived}
-              onClick={() => setSelected(boards[index - 1].round)}>›</button>
+              onClick={() => setSelected(boards[index - 1].board.round)}>›</button>
           </div>
           {Object.keys(board.players).length
             ? <PlayerBoards key={board.round} board={board} playerId={playerId} online={online}
-              iAmDone={iAmDone} archived={archived} initialPlayerId={!archived ? initialPlayerId : undefined} />
+              iAmDone={done} archived={archived} initialPlayerId={!archived ? initialPlayerId : undefined} />
             : <p className="session-note">No guesses were submitted this round.</p>}
-          {!archived && !iAmDone && Object.keys(board.players).length > 1 &&
+          {!done && Object.keys(board.players).some(id => id !== playerId) &&
             <p className="session-note spoiler-note">Other players’ letters show up once you finish.</p>}
         </div>
       </div>
       <div className="session-actions">
-        {historyOpen && archived ? (
+        {historyOpen && archived && !done ? (
+          <button className="session-button" onClick={() => onResume(board.round)}>
+            {started ? 'Resume' : 'Play'} round {board.round + offset}
+          </button>
+        ) : historyOpen && archived ? (
           <button className="session-button" onClick={onClose}>Back to game</button>
         ) : (
           <button className="session-button" onClick={invite}>Invite friends</button>

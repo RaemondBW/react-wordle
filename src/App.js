@@ -1,7 +1,7 @@
 import './App.css';
 import friends from './tile-friends.svg';
 import WordPicker, { GameTitle, randomAnswer } from './WordPicker';
-import React, { useState, useEffect} from 'react';
+import React, { useEffect, useReducer, useState } from 'react';
 import wordleAnswers from './wordleAnswers.json';
 import { scoreGuess } from './scoring';
 import { SessionModal, NamePrompt, playerColor, playerInitial, markerRow } from './SessionPanel';
@@ -193,8 +193,50 @@ const Keyboard = ({ handleKeyPress, letterColors}) => {
   );
 };
 
+// Read the shared deadline on every tick so background tabs catch up immediately.
+const useRoundCountdown = (opensAt) => {
+  const [, refresh] = useReducer(n => n + 1, 0);
+  const seconds = Math.max(0, Math.ceil(((opensAt || 0) - Date.now()) / 1000));
+  useEffect(() => {
+    if (!seconds) return;
+    const delay = opensAt - Date.now() - (seconds - 1) * 1000;
+    const timer = setTimeout(refresh, delay);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [opensAt, seconds]);
+  return seconds;
+};
+
+const RoundIntro = ({ start, seconds, waiting }) => {
+  const title = <><strong>{start.name || 'Someone'}</strong> started a new round!</>;
+  if (waiting) {
+    return (
+      <div className="round-toast" role="status">
+        <div>{title}</div>
+        Round {start.number} opens in {seconds}s. Keep guessing!
+      </div>
+    );
+  }
+  return (
+    <div className="modal-backdrop round-intro">
+      <div className="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="round-title">
+        <img src={friends} alt="" width="160" height="76" />
+        <h2 id="round-title">{title}</h2>
+        <div role="status" aria-atomic="true">
+          Round {start.number} opens in
+          <span className="countdown-tile" key={seconds}>{seconds}</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, reconnect,
-  rename, submit, startRound, isValidWord, notice, draft, setDraft, roundNumber, nextRound, joinNext }) => {
+  rename, submit, startRound, isValidWord, roundStart, seconds, draft, setDraft, roundNumber, nextRound, joinNext,
+  returning, resumeRound }) => {
   const { word } = session;
   const { name, guesses: submittedGuesses } = session.players[playerId];
   const guessIndex = submittedGuesses.length;
@@ -225,13 +267,6 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
     reconnect();
   };
 
-  const [announcement, setAnnouncement] = useState(notice);
-  useEffect(() => {
-    if (!announcement) return;
-    const timer = setTimeout(() => setAnnouncement(''), 3500);
-    return () => clearTimeout(timer);
-  }, [announcement]);
-
   // Drop focus from whatever opened the modal, or typing on a real keyboard
   // would be ignored (and Enter would just reopen it).
   const closePanel = () => {
@@ -242,6 +277,7 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
   const isRevealing = revealingRow !== null;
   const outcome = playerOutcome(session.players[playerId], word);
   const finished = outcome.done && !isRevealing;
+  const nextLabel = returning ? `Return to round ${nextRound}` : `Join round ${nextRound}`;
   const startRandom = () => {
     const used = new Set((session.history || []).map(board => board.word));
     used.add(word);
@@ -343,8 +379,10 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
     <div className="game">
       <header className="game-header">
         <GameTitle />
-        <InviteFriends onInvite={handleInvite} onReconnect={showRetry && !connected && !panel ? retry : null}
-          announcement={nextRound ? `Round ${roundNumber} · Round ${nextRound} ready` : announcement} />
+        {seconds > 0
+          ? <RoundIntro start={roundStart} seconds={seconds} waiting />
+          : <InviteFriends onInvite={handleInvite} onReconnect={showRetry && !connected && !panel ? retry : null}
+            announcement={nextRound ? `Round ${roundNumber} · Round ${nextRound} ready` : ''} />}
       </header>
       <WordleBoard word={word} previousGuesses={previousGuesses} guessIndex={guessIndex}
         invalidGuess={invalidGuess} revealingRow={revealingRow}
@@ -353,7 +391,7 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
         <section className="round-finish" aria-label="Round complete">
           <h2>{outcome.solved ? `Solved in ${outcome.score}!` : `The word was ${word.toUpperCase()}`}</h2>
           <button className="pick-action create-game" onClick={nextRound ? joinNext : startRandom}>
-            {nextRound ? `Join round ${nextRound}` : 'Next random round'} <span aria-hidden="true">→</span>
+            {nextRound ? nextLabel : 'Next random round'} <span aria-hidden="true">→</span>
           </button>
           {!nextRound && online.length > 1 && <p>Friends can finish this word and join when they’re ready.</p>}
         </section>
@@ -370,6 +408,7 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
           online={online}
           playerId={playerId}
           iAmDone={finished}
+          onResume={resumeRound}
           onInvite={handleInvite}
           onRename={() => setNamePromptOpen(true)}
         />
@@ -377,7 +416,7 @@ const WordleGame = ({ sessionUrl, playerId, session, standings, status, online, 
       <div className="button new-game">
         {nextRound
           ? !finished && <button className="button-text new-game-button join-round" onClick={joinNext}>
-            Join round {nextRound} <span aria-hidden="true">→</span>
+            {nextLabel} <span aria-hidden="true">→</span>
           </button>
           : <button className="button-text new-game-button" onClick={() => setPickerOpen(true)}>New game</button>}
         <button className="button-text new-game-button players-button" onClick={() => setPanel({})}>
@@ -424,7 +463,8 @@ const Room = ({ game, isValidWord }) => {
 const ConnectedRoom = ({ game, isValidWord, initialName }) => {
   const [playerId] = useState(getPlayerId);
   const state = useRoomSession(game, playerId, initialName);
-  const { word, round, startedBy } = state.session;
+  const { word, round } = state.session;
+  const seconds = useRoundCountdown(state.roundStart.opensAt);
   // Every invite uses the first board as a permanent address. Result links
   // carry their own round in the payload, which we strip from the address bar.
   const { history } = state.session;
@@ -436,9 +476,11 @@ const ConnectedRoom = ({ game, isValidWord, initialName }) => {
 
   // Remount just the board. Drafts, animations and dialogs belong to one
   // round, while the room and its live connections span the whole match.
-  const notice = round > game.round && startedBy ? `${startedBy} started a new game` : '';
+  if (seconds > 0 && !state.nextRound) {
+    return <RoundIntro start={state.roundStart} seconds={seconds} />;
+  }
   return <WordleGame key={`${round}-${word}`} {...state} sessionUrl={address}
-    playerId={playerId} isValidWord={isValidWord} notice={notice} />;
+    playerId={playerId} isValidWord={isValidWord} seconds={seconds} />;
 };
 
 function App() {

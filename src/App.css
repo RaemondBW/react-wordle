@@ -546,7 +546,75 @@ html, body {
   text-decoration: underline;
 }
 
-.round-finish, .session-panel {
+.round-intro {
+  background: #234537;
+  background-image: radial-gradient(#ffffff16 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.round-intro .modal-sheet {
+  max-width: 354px;
+  padding: clamp(14px, 4dvh, 28px) 22px;
+  border: 2px solid var(--ink);
+  border-radius: 22px;
+  box-shadow: 0 5px 0 var(--ink);
+  background: #fbf8ef;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.round-intro img {
+  width: auto;
+  height: min(13dvh, 84px);
+}
+
+.round-intro h2 {
+  margin: 8px 0 16px;
+  font: 400 clamp(22px, 6vw, 28px)/1.15 Caprasimo, Georgia, serif;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.round-intro strong {
+  color: var(--green);
+  font-weight: inherit;
+}
+
+.countdown-tile {
+  display: grid;
+  place-items: center;
+  width: 1.5em;
+  aspect-ratio: 1;
+  margin: 10px auto 4px;
+  font: 400 clamp(32px, 8dvh, 54px)/1 Caprasimo, Georgia, serif;
+  background: #80d293;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 0 4px 0 var(--ink);
+}
+
+.round-toast {
+  box-sizing: border-box;
+  max-width: 96vw;
+  padding: 5px 14px;
+  border-radius: 12px;
+  background: #e4f4e9;
+  font: 700 13px/1.3 Nunito, system-ui, sans-serif;
+  color: #105b3d;
+  overflow-wrap: anywhere;
+}
+
+.round-toast strong { font-weight: 1000; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .countdown-tile { animation: count-in .25s ease-out; }
+  @keyframes count-in {
+    from { transform: scale(.82) rotate(-5deg); }
+    65% { transform: scale(1.07) rotate(2deg); }
+  }
+}
+
+.round-finish, .session-panel, .round-intro {
   --ink: #202d29;
   --green: #19724d;
   font-family: Nunito, system-ui, sans-serif;
@@ -685,6 +753,13 @@ html, body {
   .standings .player-marker { display: none; }
   .standings thead { font-size: 11px; }
   .players-button { font-size: 13px; }
+}
+
+@media (max-width: 360px) {
+  .round-picker button { flex-basis: 32px; }
+  .round-picker select { padding-inline: 2px; font-size: 14px; }
+  .new-game-button { font-size: 12px; padding-inline: 6px; }
+  .join-round span { display: none; }
 }
 
 /* Stack both views in the same space to keep the tabs and scroll positions
